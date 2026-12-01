@@ -30,13 +30,14 @@ export function SecurityLockScreen({
   onReturnToSharedTrip = null,
 }) {
   const [inputCode, setInputCode] = useState('')
+  const [remember, setRemember] = useState(true)
   const [error, setError] = useState('')
   const [showPassword, setShowPassword] = useState(false)
 
   const handleSubmit = (e) => {
     e.preventDefault()
     const currentPasscode = getStoredPasscode()
-    if (verifyAndSaveOwnerAuth(inputCode, currentPasscode)) {
+    if (verifyAndSaveOwnerAuth(inputCode, currentPasscode, remember)) {
       setError('')
       onUnlockSuccess()
     } else {
@@ -97,6 +98,16 @@ export function SecurityLockScreen({
               </p>
             )}
           </div>
+
+          <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-600">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>이 기기(내 폰 / 집 PC)에서 다음부터 비밀번호 없이 자동 접속</span>
+          </label>
 
           <button
             type="submit"

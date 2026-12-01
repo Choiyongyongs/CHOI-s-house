@@ -12,6 +12,9 @@ const CORS_HEADERS = {
 const ASAN_LAT = 36.7898
 const ASAN_LNG = 127.0018
 const GEMINI_MODEL = 'gemini-3.8-flash'
+// 무료 티어에서 3.8 Flash는 하루 호출 한도가 매우 낮음 → 한도 초과(429) 시 하루 한도가 넉넉한 3.5 Flash-Lite로 자동 전환
+// (주의: 'gemini-3.8-flash-lite'라는 모델은 존재하지 않음)
+const GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite'
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -300,7 +303,7 @@ ${headlines.length > 0 ? headlines.map((h, i) => `${i + 1}. [${h.source}] ${h.ti
       },
     })
 
-    const modelsToTry = [GEMINI_MODEL, 'gemini-3.8-flash-lite']
+    const modelsToTry = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL]
     let geminiRes: Response | null = null
     let usedModel = GEMINI_MODEL
     let saw503 = false
@@ -331,10 +334,15 @@ ${headlines.length > 0 ? headlines.map((h, i) => `${i + 1}. [${h.source}] ${h.ti
           })
         }
 
-        if (res.ok || res.status === 429) {
+        if (res.ok) {
           geminiRes = res
           usedModel = model
           done = true
+          break
+        }
+        if (res.status === 429) {
+          // 이 모델의 무료 한도 소진 → 재시도하지 않고 다음(폴백) 모델로 넘어감
+          if (!geminiRes || geminiRes.status === 404) geminiRes = res
           break
         }
         if (res.status === 503 || res.status === 502 || res.status === 500) {

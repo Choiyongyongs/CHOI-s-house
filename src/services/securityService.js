@@ -128,26 +128,41 @@ export function setStoredPasscode(newPasscode) {
 
 /**
  * 현재 기기가 관리자(본인) 인증되었는지 확인
- * - 첫 대시보드 진입 시 항상 비밀번호를 입력하도록 영구 자동 로그인 비활성화
+ * - 한 번 인증하고 '이 기기 기억하기'를 켠 핸드폰/집 PC는 다음부터 비밀번호 없이 바로 접속
  */
-export function isOwnerAuthenticated() {
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.removeItem(OWNER_AUTH_STORAGE_KEY)
-    } catch {
-      // ignore
-    }
+export function isOwnerAuthenticated(passcode = getStoredPasscode()) {
+  if (typeof window === 'undefined') return false
+  try {
+    const token = localStorage.getItem(OWNER_AUTH_STORAGE_KEY)
+    return token === generateDeterministicKey(`auth::${passcode}`)
+  } catch {
+    return false
   }
-  return false
 }
 
 /**
- * 관리자 비밀번호 검증 (기기 영구 저장 없이 현재 접속 세션에서만 잠금 해제)
+ * 관리자 비밀번호 검증 및 기기 인증 저장
  */
-export function verifyAndSaveOwnerAuth(inputPasscode, currentPasscode = getStoredPasscode()) {
+export function verifyAndSaveOwnerAuth(
+  inputPasscode,
+  currentPasscode = getStoredPasscode(),
+  rememberDevice = true
+) {
   const cleanInput = String(inputPasscode || '').trim()
   if (!cleanInput || cleanInput !== currentPasscode) {
     return false
+  }
+  try {
+    if (rememberDevice) {
+      localStorage.setItem(
+        OWNER_AUTH_STORAGE_KEY,
+        generateDeterministicKey(`auth::${currentPasscode}`)
+      )
+    } else {
+      localStorage.removeItem(OWNER_AUTH_STORAGE_KEY)
+    }
+  } catch {
+    // ignore
   }
   return true
 }

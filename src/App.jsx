@@ -48,6 +48,7 @@ import {
   getTripShareKey,
   syncUrlWithTrip,
   isOwnerAuthenticated,
+  clearOwnerAuth,
   isTripAuthorizedByShareKey,
   saveAuthorizedSharedTrip,
 } from './services/securityService'
@@ -179,8 +180,8 @@ export default function App() {
   const [urlShareKey] = useState(initialUrlParams.shareKey || null)
   const [lastSharedTripId, setLastSharedTripId] = useState(initialUrlParams.tripId || null)
 
-  // 관리자(본인) 인증 상태 및 보안 설정 모달 상태 (첫 진입 시 항상 비밀번호 입력)
-  const [isOwner, setIsOwner] = useState(false)
+  // 관리자(본인) 인증 상태 (이 기기 기억하기 체크 시 재접속할 때 비밀번호 없이 바로 입장)
+  const [isOwner, setIsOwner] = useState(() => isOwnerAuthenticated())
   const [securityModalOpen, setSecurityModalOpen] = useState(false)
   const [isCloudLoading, setIsCloudLoading] = useState(Boolean(initialUrlParams.tripId))
 
@@ -985,6 +986,10 @@ export default function App() {
         tripCount={trips.length}
         onOpenSecretary={openSecretaryView}
         onOpenTrips={openTripsView}
+        onLockNow={() => {
+          clearOwnerAuth()
+          setIsOwner(false)
+        }}
       />
     )
   }

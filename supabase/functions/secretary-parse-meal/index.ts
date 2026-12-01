@@ -9,6 +9,9 @@ const CORS_HEADERS = {
 }
 
 const GEMINI_MODEL = 'gemini-3.8-flash'
+// 무료 티어에서 3.8 Flash는 하루 호출 한도가 매우 낮음 → 한도 초과(429) 시 하루 한도가 넉넉한 3.5 Flash-Lite로 자동 전환
+// (주의: 'gemini-3.8-flash-lite'라는 모델은 존재하지 않음)
+const GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite'
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -103,6 +106,7 @@ Deno.serve(async (req) => {
 }
 규칙:
 - 준비물 챙기기 항목은 category를 "supplies", 현장학습/생일파티/발표회 등 행사는 "event", 그 외 일반 어린이집 일정은 "daycare"로 분류하세요.
+- 대상 연령(예: 만3세, 만4세, 만5세, 영아반)이나 대상 반(예: 슬기반, 지혜반 등), 교사교육/직원회의/안전점검 같은 대상 정보가 표에 있으면 반드시 title 또는 memo에 그대로 포함하세요.
 - schedule_date는 반드시 YYYY-MM-DD 형식이어야 합니다.
 - 비어있거나 의미 없는 행은 제외하세요.
 `.trim()
@@ -149,7 +153,7 @@ Deno.serve(async (req) => {
       },
     })
 
-    const modelsToTry = [GEMINI_MODEL, 'gemini-3.8-flash-lite']
+    const modelsToTry = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL]
     let geminiRes: Response | null = null
     let saw503 = false
 
@@ -179,9 +183,14 @@ Deno.serve(async (req) => {
           })
         }
 
-        if (res.ok || res.status === 429) {
+        if (res.ok) {
           geminiRes = res
           done = true
+          break
+        }
+        if (res.status === 429) {
+          // 이 모델의 무료 한도 소진 → 재시도하지 않고 다음(폴백) 모델로 넘어감
+          if (!geminiRes || geminiRes.status === 404) geminiRes = res
           break
         }
         if (res.status === 503 || res.status === 502 || res.status === 500) {

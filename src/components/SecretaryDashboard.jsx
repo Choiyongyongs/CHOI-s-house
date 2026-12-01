@@ -96,6 +96,91 @@ function getCategoryMeta(key) {
   return ALL_CATEGORIES.find((c) => c.key === key) || ALL_CATEGORIES[3]
 }
 
+// 우리 아이 기준(만 4세 · 슬기반) 비대상 또는 아이 비참여 행사(교사교육 등) 판별
+const NON_CHILD_EVENT_KEYWORDS = [
+  '교사교육',
+  '교사 교육',
+  '교사연수',
+  '교사 연수',
+  '교사회의',
+  '교사 회의',
+  '교사워크숍',
+  '교사 워크숍',
+  '교직원',
+  '보육교사',
+  '직원교육',
+  '직원 교육',
+  '직원회의',
+  '직원 회의',
+  '원장',
+  '운영위원회',
+  '소독',
+  '방역',
+  '시설점검',
+  '안전점검',
+  '소방점검',
+  '자체점검',
+  '평가제',
+  '컨설팅',
+  '모니터링',
+  '조리사',
+]
+
+const GENERIC_CLASS_WORDS = new Set([
+  '전체반',
+  '유아반',
+  '전반',
+  '종일반',
+  '연장반',
+  '야간반',
+  '방과후반',
+  '특별활동반',
+  '일반',
+  '동반',
+  '초반',
+  '중반',
+  '후반',
+  '상반',
+  '하반',
+])
+
+function getDaycareDimReason(item) {
+  const text = `${item?.title || ''} ${item?.memo || ''}`
+
+  // 1) 아이들이 참여하지 않는 행사 (교사교육, 직원회의, 시설점검, 부모교육 등)
+  if (NON_CHILD_EVENT_KEYWORDS.some((kw) => text.includes(kw))) {
+    return '교사/비참여'
+  }
+  if ((text.includes('부모교육') || text.includes('부모 교육') || text.includes('학부모')) && !text.includes('참여')) {
+    return '부모/비참여'
+  }
+
+  // 우리 아이(만 4세 / 슬기반 / 전체) 명시 여부
+  const mentionsMyChild =
+    /만\s*4세|(?<!\d)4세|슬기반|슬기/.test(text)
+  const mentionsAll = /전체|전원|전연령/.test(text)
+
+  if (mentionsMyChild || mentionsAll) {
+    return null
+  }
+
+  // 2) 다른 연령대(만0~3세, 만5세, 영아반 등) 전용 행사
+  const mentionsOtherAge =
+    /만\s*[01235]세|(?<!\d)[01235]세|영아반|영아/.test(text)
+  if (mentionsOtherAge) {
+    return '타 연령'
+  }
+
+  // 3) 슬기반이 아닌 다른 특정 반(OO반) 전용 행사
+  const classMatches = text.match(/[가-힣]{1,5}반/g) || []
+  const specificClasses = classMatches.filter((cls) => !GENERIC_CLASS_WORDS.has(cls))
+  if (specificClasses.length > 0 && !specificClasses.some((cls) => cls.includes('슬기'))) {
+    return '타 반'
+  }
+
+  return null
+}
+
 function getAirBadgeStyle(grade) {
   if (grade === '좋음' || grade === '낮음') return 'bg-emerald-100 text-emerald-800'
   if (grade === '보통') return 'bg-sky-100 text-sky-800'
@@ -374,6 +459,23 @@ export default function SecretaryDashboard({ onBackToTrips }) {
   )
   const displayedDaycareSchedules =
     daycareScope === 'upcoming' ? daycareUpcoming : daycareSelected
+
+  const todayKst = useMemo(() => getTodayKstString(), [])
+
+  // 같은 날짜의 어린이집 스케줄을 한 칸(카드)에 묶어 그룹화
+  const groupedDaycareSchedules = useMemo(() => {
+    const map = new Map()
+    displayedDaycareSchedules.forEach((item) => {
+      const d = item.schedule_date || ''
+      if (!map.has(d)) map.set(d, [])
+      map.get(d).push(item)
+    })
+    return Array.from(map.entries()).map(([date, list]) => ({
+      date,
+      items: list,
+      isToday: date === todayKst,
+    }))
+  }, [displayedDaycareSchedules, todayKst])
 
   const familySelected = useMemo(
     () => schedules.filter((s) => !DAYCARE_CATEGORY_KEYS.includes(s.category)),
@@ -896,9 +998,12 @@ export default function SecretaryDashboard({ onBackToTrips }) {
             {/* 오른쪽 (6칸): 어린이집 스케줄 정리 (1~2주 스케줄표 업로드 + 일정 수동추가) */}
             <div className="lg:col-span-6 rounded-2xl bg-slate-50/70 p-4 ring-1 ring-slate-200/80 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <CalendarDays className="h-4 w-4 text-amber-600" />
                   <h3 className="text-sm font-extrabold text-slate-900">어린이집 스케줄 정리</h3>
+                  <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-black text-indigo-700 ring-1 ring-indigo-200/80">
+                    만 4세 · 슬기반
+                  </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1043,81 +1148,129 @@ export default function SecretaryDashboard({ onBackToTrips }) {
                 </span>
               </div>
 
-              {/* 어린이집 일정 목록 */}
-              {displayedDaycareSchedules.length === 0 ? (
+              {/* 어린이집 일정 목록 (같은 날짜는 한 칸에 묶기 · 오늘 날짜 테두리 강조 · 만4세/슬기반 외 & 비참여 행사 반투명) */}
+              {groupedDaycareSchedules.length === 0 ? (
                 <div className="py-10 text-center rounded-2xl border border-dashed border-slate-200 bg-white/70 text-xs font-semibold text-slate-400">
                   {daycareScope === 'upcoming'
                     ? '등록된 어린이집 예정 일정이 없습니다. 스케줄표를 업로드하거나 수동 추가해 보세요.'
                     : `${formatDateWithDay(selectedDate)}에 등록된 어린이집 일정이 없습니다.`}
                 </div>
               ) : (
-                <ul className="space-y-2 max-h-[360px] overflow-y-auto pr-0.5">
-                  {displayedDaycareSchedules.map((item) => {
-                    const cat = getCategoryMeta(item.category)
-                    const CatIcon = cat.icon
-                    return (
-                      <li
-                        key={item.id}
-                        className={`flex items-start gap-2.5 rounded-2xl p-3 ring-1 transition ${
-                          item.is_done
-                            ? 'bg-slate-100/70 ring-slate-200/70 opacity-65'
-                            : 'bg-white ring-slate-200 hover:ring-amber-300'
+                <ul className="space-y-2.5 max-h-[380px] overflow-y-auto pr-0.5">
+                  {groupedDaycareSchedules.map((group) => (
+                    <li
+                      key={group.date}
+                      className={`rounded-2xl overflow-hidden transition ${
+                        group.isToday
+                          ? 'bg-indigo-50/40 ring-2 ring-indigo-500 shadow-sm'
+                          : 'bg-white ring-1 ring-slate-200'
+                      }`}
+                    >
+                      {/* 날짜 헤더 (같은 날짜 일정들을 한 칸에 묶음) */}
+                      <div
+                        className={`flex items-center justify-between px-3.5 py-2 border-b ${
+                          group.isToday
+                            ? 'bg-indigo-100/70 border-indigo-200'
+                            : 'bg-slate-50/80 border-slate-100'
                         }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSchedule(item)}
-                          className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-lg border transition ${
-                            item.is_done
-                              ? 'border-amber-500 bg-amber-500 text-white'
-                              : 'border-slate-300 bg-white hover:border-amber-500'
-                          }`}
-                          aria-label="완료 체크"
-                        >
-                          {item.is_done && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-                        </button>
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ring-1 ${cat.badge}`}
-                            >
-                              <CatIcon className="h-2.5 w-2.5" />
-                              {cat.label}
-                            </span>
-                            {daycareScope === 'upcoming' && (
-                              <span className="text-[11px] font-extrabold text-amber-700">
-                                {formatDateWithDay(item.schedule_date)}
-                              </span>
-                            )}
-                            {item.schedule_time && (
-                              <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-slate-500">
-                                <Clock className="h-3 w-3" />
-                                {item.schedule_time}
-                              </span>
-                            )}
-                          </div>
-                          <p
-                            className={`mt-1 text-sm font-bold leading-snug ${
-                              item.is_done ? 'line-through text-slate-400' : 'text-slate-900'
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-xs font-black ${
+                              group.isToday ? 'text-indigo-800' : 'text-slate-700'
                             }`}
                           >
-                            {item.title}
-                          </p>
-                          {item.memo && <p className="mt-0.5 text-xs text-slate-500">{item.memo}</p>}
+                            {formatDateWithDay(group.date)}
+                          </span>
+                          {group.isToday && (
+                            <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-black text-white shadow-2xs">
+                              오늘
+                            </span>
+                          )}
                         </div>
+                        <span className="text-[10px] font-bold text-slate-400">
+                          {group.items.length}건
+                        </span>
+                      </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSchedule(item)}
-                          className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-slate-300 hover:bg-rose-50 hover:text-rose-500 transition"
-                          aria-label="일정 삭제"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </li>
-                    )
-                  })}
+                      {/* 해당 날짜의 일정 항목들 */}
+                      <div className="divide-y divide-slate-100">
+                        {group.items.map((item) => {
+                          const cat = getCategoryMeta(item.category)
+                          const CatIcon = cat.icon
+                          const dimReason = getDaycareDimReason(item)
+                          const isDimmed = Boolean(dimReason)
+
+                          return (
+                            <div
+                              key={item.id}
+                              className={`flex items-start gap-2.5 px-3.5 py-2.5 transition ${
+                                isDimmed
+                                  ? 'opacity-40 hover:opacity-75 bg-slate-50/60'
+                                  : item.is_done
+                                  ? 'opacity-60 bg-slate-50/40'
+                                  : ''
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleToggleSchedule(item)}
+                                className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-lg border transition ${
+                                  item.is_done
+                                    ? 'border-amber-500 bg-amber-500 text-white'
+                                    : 'border-slate-300 bg-white hover:border-amber-500'
+                                }`}
+                                aria-label="완료 체크"
+                              >
+                                {item.is_done && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                              </button>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ring-1 ${cat.badge}`}
+                                  >
+                                    <CatIcon className="h-2.5 w-2.5" />
+                                    {cat.label}
+                                  </span>
+                                  {isDimmed && (
+                                    <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                                      {dimReason}
+                                    </span>
+                                  )}
+                                  {item.schedule_time && (
+                                    <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-slate-500">
+                                      <Clock className="h-3 w-3" />
+                                      {item.schedule_time}
+                                    </span>
+                                  )}
+                                </div>
+                                <p
+                                  className={`mt-1 text-sm font-bold leading-snug ${
+                                    item.is_done ? 'line-through text-slate-400' : 'text-slate-900'
+                                  }`}
+                                >
+                                  {item.title}
+                                </p>
+                                {item.memo && (
+                                  <p className="mt-0.5 text-xs text-slate-500">{item.memo}</p>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSchedule(item)}
+                                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-slate-300 hover:bg-rose-50 hover:text-rose-500 transition"
+                                aria-label="일정 삭제"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </li>
+                  ))}
                 </ul>
               )}
             </div>

@@ -1,12 +1,24 @@
-import { Sparkles, Plane, ChevronRight, Sun, CalendarDays, MapPin, Wallet } from 'lucide-react'
+import { Sparkles, Plane, ChevronRight, Sun, CalendarDays, MapPin, Wallet, Lock } from 'lucide-react'
 
 export default function MainHomeView({
   tripCount = 0,
   onOpenSecretary,
   onOpenTrips,
+  onLockNow,
 }) {
   return (
-    <div className="min-h-dvh bg-slate-50 flex flex-col justify-center px-4 py-12 sm:px-6 lg:px-8">
+    <div className="min-h-dvh bg-slate-50 flex flex-col justify-center px-4 py-12 sm:px-6 lg:px-8 relative">
+      {onLockNow && (
+        <button
+          type="button"
+          onClick={onLockNow}
+          className="fixed top-4 right-4 inline-flex items-center gap-1.5 rounded-2xl bg-white hover:bg-slate-100 px-3 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 shadow-2xs ring-1 ring-slate-200/90 transition active:scale-95"
+          title="이 기기 자동 로그인 해제 및 즉시 잠금"
+        >
+          <Lock className="h-3.5 w-3.5" />
+          <span>잠금</span>
+        </button>
+      )}
       <div className="mx-auto w-full max-w-4xl space-y-8">
         {/* 상단 타이틀 헤더 */}
         <header className="text-center space-y-3">
