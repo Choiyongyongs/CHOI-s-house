@@ -753,6 +753,7 @@ export default function BudgetView({
 
       {/* ======================================================== */}
       {/* 4. 통합 카드 (체크된 일정 정산 요약 + 필터 선택 + 카테고리별 지출 금액) + 지출 상세내역 */}
+      {/* (실시간 정산에서는 회비걷기만 제공, 정산하기는 최종 결산 탭에서 진행) */}
       {/* ======================================================== */}
       <CheckedSettlementPanel
         items={items}
@@ -764,10 +765,6 @@ export default function BudgetView({
         onOpenCollection={(sel) => {
           setModalSelection(sel)
           setSplitModalMode('collection')
-        }}
-        onOpenSettle={(sel) => {
-          setModalSelection(sel)
-          setSplitModalMode('settle')
         }}
       />
 

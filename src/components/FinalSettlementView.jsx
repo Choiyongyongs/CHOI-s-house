@@ -52,6 +52,7 @@ export default function FinalSettlementView({
   readOnly = false,
 }) {
   const [settleModalOpen, setSettleModalOpen] = useState(false)
+  const [modalSelection, setModalSelection] = useState(null)
   const [copiedNarrative, setCopiedNarrative] = useState(false)
 
   const isOverseas = tripType === 'overseas' && tripCurrency !== 'KRW'
@@ -259,116 +260,318 @@ export default function FinalSettlementView({
   const dailyKrwTotalVal = useMemo(() => dailyBars.reduce((s, d) => s + d.kVal, 0), [dailyBars])
 
   // ========================================================
-  // 동행자들이 이해하기 쉽게 말로 풀어쓴 최종 결산 리포트 문장 생성
+  // 동행자들이 이해하기 쉽게 말로 풀어쓴 최종 결산 리포트 (강조 스타일 + 복사용 텍스트)
   // ========================================================
-  const narrativeLines = useMemo(() => {
-    const lines = []
+  const nightDayLabel = dayCount > 1 ? `${dayCount - 1}박 ${dayCount}일 일정` : '당일치기 일정'
 
-    // 1. 총 지출 및 1인당 부담액
+  // 회비 걷기 시 그룹 방식(그룹 균등 / 인원수 비례)을 선택했을 때 그룹별 부담금 계산
+  const groupBurdenInfo = useMemo(() => {
+    if (
+      !collectionData ||
+      collectionData.mode !== 'group' ||
+      !Array.isArray(collectionData.groups) ||
+      collectionData.groups.length === 0
+    ) {
+      return null
+    }
+    const groups = collectionData.groups
+    const splitType = collectionData.groupSplitType === 'byPeople' ? 'byPeople' : 'equal'
+    const totalMembers = groups.reduce((s, g) => s + Math.max(1, Number(g.members) || 1), 0)
+    const groupCount = groups.length
+
+    const list = groups.map((g, idx) => {
+      const members = Math.max(1, Number(g.members) || 1)
+      const ratio = splitType === 'byPeople' ? (totalMembers > 0 ? members / totalMembers : 0) : 1 / groupCount
+      return {
+        name: g.name || `그룹 ${String.fromCharCode(65 + idx)}`,
+        members,
+        amount: Math.round(actualTotal * ratio),
+        foreignAmount: Math.round(foreignActualTotal * ratio),
+        krwAmount: Math.round(krwActualTotal * ratio),
+      }
+    })
+
+    return {
+      splitType,
+      splitTypeLabel: splitType === 'byPeople' ? '인원수 비례' : '그룹 균등',
+      groupCount,
+      list,
+    }
+  }, [collectionData, actualTotal, foreignActualTotal, krwActualTotal])
+
+  const narrativeItems = useMemo(() => {
+    const entries = []
+
+    // 1. 총 지출 및 예산 대비 손익 (N박 M일 일정, 예상 경비 괄호 제거)
     if (isOverseas) {
-      lines.push(
-        `이번 ${tripTitle} (${dayCount}일 일정 · 총 ${safeHeadcount}명)의 최종 지출 총액은 현지 외화 ${formatMoney(
-          foreignActualTotal,
-          tripCurrency
-        )}, 원화 ${won(krwActualTotal)}입니다.`
-      )
-      lines.push(
-        `전체 지출을 ${safeHeadcount}명이 똑같이 나누면 1인당 현지 외화 ${formatMoney(
-          Math.round(foreignActualTotal / safeHeadcount),
-          tripCurrency
-        )}과 원화 ${won(Math.round(krwActualTotal / safeHeadcount))}을 부담하게 됩니다.`
-      )
+      const fStr = formatMoney(foreignActualTotal, tripCurrency)
+      const kStr = won(krwActualTotal)
+      entries.push({
+        plain: `이번 ${tripTitle} ${nightDayLabel} · 총 ${safeHeadcount}명의 최종 지출 총액은 현지 외화 ${fStr}, 원화 ${kStr}입니다.`,
+        node: (
+          <>
+            이번 <strong className="font-black text-slate-950">{tripTitle}</strong>{' '}
+            <strong className="font-extrabold text-indigo-700">{nightDayLabel}</strong> · 총{' '}
+            <strong className="font-extrabold text-slate-900">{safeHeadcount}명</strong>의 최종 지출 총액은 현지 외화{' '}
+            <span className="text-sm sm:text-base font-black text-indigo-700 tabular-nums">{fStr}</span>, 원화{' '}
+            <span className="text-sm sm:text-base font-black text-emerald-700 tabular-nums">{kStr}</span>입니다.
+          </>
+        ),
+      })
     } else {
-      const diffSentence =
+      const actStr = won(actualTotal)
+      const expStr = won(expectedTotal)
+      const diffPlain =
         diffTotal > 0
-          ? `당초 예상 경비(${won(expectedTotal)})보다 ${won(diffTotal)}을 더 사용했습니다.`
+          ? `당초 예상 경비 ${expStr}보다 ${won(diffTotal)}을 더 사용했습니다.`
           : diffTotal < 0
-          ? `당초 예상 경비(${won(expectedTotal)})보다 ${won(Math.abs(diffTotal))}을 절약했습니다.`
-          : `당초 예상 경비(${won(expectedTotal)})와 정확히 일치합니다.`
+          ? `당초 예상 경비 ${expStr}보다 ${won(Math.abs(diffTotal))}을 절약했습니다.`
+          : `당초 예상 경비 ${expStr}와 정확히 일치합니다.`
 
-      lines.push(
-        `이번 ${tripTitle} (${dayCount}일 일정 · 총 ${safeHeadcount}명)의 최종 지출 총액은 ${won(
-          actualTotal
-        )}이며, ${diffSentence}`
-      )
-      lines.push(
-        `전체 지출을 ${safeHeadcount}명이 1/N로 나누면 1인당 최종 부담 금액은 ${won(
-          Math.round(actualTotal / safeHeadcount)
-        )}입니다.`
-      )
+      entries.push({
+        plain: `이번 ${tripTitle} ${nightDayLabel} · 총 ${safeHeadcount}명의 최종 지출 총액은 ${actStr}이며, ${diffPlain}`,
+        node: (
+          <>
+            이번 <strong className="font-black text-slate-950">{tripTitle}</strong>{' '}
+            <strong className="font-extrabold text-indigo-700">{nightDayLabel}</strong> · 총{' '}
+            <strong className="font-extrabold text-slate-900">{safeHeadcount}명</strong>의 최종 지출 총액은{' '}
+            <span className="text-sm sm:text-base font-black text-indigo-700 tabular-nums">{actStr}</span>이며, 당초 예상 경비{' '}
+            <strong className="font-extrabold text-slate-700 tabular-nums">{expStr}</strong>
+            {diffTotal > 0 ? (
+              <>
+                보다 <span className="text-sm sm:text-base font-black text-rose-600 tabular-nums">{won(diffTotal)} 초과</span> 사용했습니다.
+              </>
+            ) : diffTotal < 0 ? (
+              <>
+                보다 <span className="text-sm sm:text-base font-black text-emerald-600 tabular-nums">{won(Math.abs(diffTotal))} 절약</span>했습니다.
+              </>
+            ) : (
+              <>
+                와 <strong className="font-black text-emerald-600">정확히 일치</strong>합니다.
+              </>
+            )}
+          </>
+        ),
+      })
     }
 
-    // 2. 회비 결산 (걷은 금액 / 쓴 금액 / 차익 / 1인당 환급 또는 추가)
+    // 2. 1/N 부담액 + 그룹별 회비 방식(그룹 균등 / 인원수 비례) 선택 시 그룹당 부담액 함께 표시
+    if (isOverseas) {
+      const perF = formatMoney(Math.round(foreignActualTotal / safeHeadcount), tripCurrency)
+      const perK = won(Math.round(krwActualTotal / safeHeadcount))
+      let groupPlain = ''
+      let groupNode = null
+
+      if (groupBurdenInfo) {
+        if (groupBurdenInfo.splitType === 'equal') {
+          const g0 = groupBurdenInfo.list[0]
+          const gF = formatMoney(g0.foreignAmount, tripCurrency)
+          const gK = won(g0.krwAmount)
+          groupPlain = ` 회비 기준(${groupBurdenInfo.splitTypeLabel}, ${groupBurdenInfo.groupCount}그룹)으로는 그룹당 외화 ${gF}, 원화 ${gK}씩 부담됩니다.`
+          groupNode = (
+            <>
+              {' '}회비 기준(<strong className="font-extrabold text-violet-700">{groupBurdenInfo.splitTypeLabel} · {groupBurdenInfo.groupCount}그룹</strong>)으로는 그룹당 외화{' '}
+              <span className="text-sm sm:text-base font-black text-violet-700 tabular-nums">{gF}</span>, 원화{' '}
+              <span className="text-sm sm:text-base font-black text-emerald-700 tabular-nums">{gK}</span>씩 부담됩니다.
+            </>
+          )
+        } else {
+          const partsPlain = groupBurdenInfo.list
+            .map((g) => `${g.name}(${g.members}명) 외화 ${formatMoney(g.foreignAmount, tripCurrency)} · 원화 ${won(g.krwAmount)}`)
+            .join(', ')
+          groupPlain = ` 회비 기준(${groupBurdenInfo.splitTypeLabel})으로는 ${partsPlain} 부담됩니다.`
+          groupNode = (
+            <>
+              {' '}회비 기준(<strong className="font-extrabold text-violet-700">{groupBurdenInfo.splitTypeLabel}</strong>)으로는{' '}
+              {groupBurdenInfo.list.map((g, i) => (
+                <span key={i}>
+                  {i > 0 && ', '}
+                  <strong className="font-extrabold text-slate-900">{g.name}({g.members}명)</strong>{' '}
+                  <span className="font-black text-violet-700 tabular-nums">
+                    {formatMoney(g.foreignAmount, tripCurrency)} / {won(g.krwAmount)}
+                  </span>
+                </span>
+              ))}
+              씩 부담됩니다.
+            </>
+          )
+        }
+      }
+
+      entries.push({
+        plain: `전체 지출을 ${safeHeadcount}명이 1/N로 나누면 1인당 현지 외화 ${perF}, 원화 ${perK}입니다.${groupPlain}`,
+        node: (
+          <>
+            전체 지출을 <strong className="font-extrabold text-slate-900">{safeHeadcount}명</strong>이 1/N로 나누면 1인당 현지 외화{' '}
+            <span className="text-sm sm:text-base font-black text-indigo-700 tabular-nums">{perF}</span>, 원화{' '}
+            <span className="text-sm sm:text-base font-black text-emerald-700 tabular-nums">{perK}</span>입니다.
+            {groupNode}
+          </>
+        ),
+      })
+    } else {
+      const perPersonStr = won(Math.round(actualTotal / safeHeadcount))
+      let groupPlain = ''
+      let groupNode = null
+
+      if (groupBurdenInfo) {
+        if (groupBurdenInfo.splitType === 'equal') {
+          const perGroupStr = won(groupBurdenInfo.list[0].amount)
+          groupPlain = ` 그룹당 회비 기준(${groupBurdenInfo.splitTypeLabel}, ${groupBurdenInfo.groupCount}그룹)으로는 그룹당 ${perGroupStr}씩 부담됩니다.`
+          groupNode = (
+            <>
+              {' '}그룹당 회비 기준(<strong className="font-extrabold text-violet-700">{groupBurdenInfo.splitTypeLabel} · {groupBurdenInfo.groupCount}그룹</strong>)으로는 그룹당{' '}
+              <span className="text-sm sm:text-base font-black text-violet-700 tabular-nums">{perGroupStr}</span>씩 부담됩니다.
+            </>
+          )
+        } else {
+          const partsPlain = groupBurdenInfo.list
+            .map((g) => `${g.name}(${g.members}명) ${won(g.amount)}`)
+            .join(', ')
+          groupPlain = ` 그룹당 회비 기준(${groupBurdenInfo.splitTypeLabel})으로는 ${partsPlain}씩 부담됩니다.`
+          groupNode = (
+            <>
+              {' '}그룹당 회비 기준(<strong className="font-extrabold text-violet-700">{groupBurdenInfo.splitTypeLabel}</strong>)으로는{' '}
+              {groupBurdenInfo.list.map((g, i) => (
+                <span key={i}>
+                  {i > 0 && ', '}
+                  <strong className="font-extrabold text-slate-900">{g.name}({g.members}명)</strong>{' '}
+                  <span className="text-sm sm:text-base font-black text-violet-700 tabular-nums">{won(g.amount)}</span>
+                </span>
+              ))}
+              씩 부담됩니다.
+            </>
+          )
+        }
+      }
+
+      entries.push({
+        plain: `전체 지출을 ${safeHeadcount}명이 1/N로 나누면 1인당 최종 부담 금액은 ${perPersonStr}입니다.${groupPlain}`,
+        node: (
+          <>
+            전체 지출을 <strong className="font-extrabold text-slate-900">{safeHeadcount}명</strong>이 1/N로 나누면 1인당 최종 부담 금액은{' '}
+            <span className="text-sm sm:text-base font-black text-indigo-700 tabular-nums">{perPersonStr}</span>입니다.
+            {groupNode}
+          </>
+        ),
+      })
+    }
+
+    // 3. 회비 결산 (마지막을 "1인당 N원입니다."로 마무리)
     if (isCollected && collectionData) {
       if (isDualCollection) {
-        const fText =
-          dualForeignBalance >= 0
-            ? `${formatMoney(dualForeignBalance, tripCurrency)}이 남아 1인당 ${formatMoney(
-                Math.round(dualForeignBalance / safeHeadcount),
-                tripCurrency
-              )}씩 환급받습니다`
-            : `${formatMoney(Math.abs(dualForeignBalance), tripCurrency)}이 부족해 1인당 ${formatMoney(
-                Math.round(Math.abs(dualForeignBalance) / safeHeadcount),
-                tripCurrency
-              )}씩 추가 정산이 필요합니다`
-        const kText =
-          dualKrwBalance >= 0
-            ? `${won(dualKrwBalance)}이 남아 1인당 ${won(
-                Math.round(dualKrwBalance / safeHeadcount)
-              )}씩 환급받습니다`
-            : `${won(Math.abs(dualKrwBalance))}이 부족해 1인당 ${won(
-                Math.round(Math.abs(dualKrwBalance) / safeHeadcount)
-              )}씩 추가 정산이 필요합니다`
-
-        lines.push(
-          `회비는 외화 ${formatMoney(dualForeignCollected, tripCurrency)}을 걷어 ${formatMoney(
+        const perF = formatMoney(Math.round(Math.abs(dualForeignBalance) / safeHeadcount), tripCurrency)
+        const perK = won(Math.round(Math.abs(dualKrwBalance) / safeHeadcount))
+        entries.push({
+          plain: `회비는 외화 ${formatMoney(dualForeignCollected, tripCurrency)}을 걷어 ${formatMoney(
             feeForeignActual,
             tripCurrency
-          )}을 사용했고(${fText}), 원화는 ${won(dualKrwCollected)}을 걷어 ${won(
-            feeKrwActual
-          )}을 사용했습니다(${kText}).`
-        )
+          )}을 사용했고(차익 ${dualForeignBalance >= 0 ? '+' : '-'}${formatMoney(
+            Math.abs(dualForeignBalance),
+            tripCurrency
+          )}), 원화는 ${won(dualKrwCollected)}을 걷어 ${won(feeKrwActual)}을 사용했습니다(차익 ${
+            dualKrwBalance >= 0 ? '+' : '-'
+          }${won(Math.abs(dualKrwBalance))}). 정산 금액은 1인당 외화 ${perF}, 원화 ${perK}입니다.`,
+          node: (
+            <>
+              회비는 외화 <strong className="font-black text-slate-900 tabular-nums">{formatMoney(dualForeignCollected, tripCurrency)}</strong>을 걷어{' '}
+              <strong className="font-black text-indigo-700 tabular-nums">{formatMoney(feeForeignActual, tripCurrency)}</strong>을 사용했고(차익{' '}
+              <strong className={`font-black tabular-nums ${dualForeignBalance < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                {dualForeignBalance >= 0 ? '+' : '-'}{formatMoney(Math.abs(dualForeignBalance), tripCurrency)}
+              </strong>
+              ), 원화는 <strong className="font-black text-slate-900 tabular-nums">{won(dualKrwCollected)}</strong>을 걷어{' '}
+              <strong className="font-black text-indigo-700 tabular-nums">{won(feeKrwActual)}</strong>을 사용했습니다(차익{' '}
+              <strong className={`font-black tabular-nums ${dualKrwBalance < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                {dualKrwBalance >= 0 ? '+' : '-'}{won(Math.abs(dualKrwBalance))}
+              </strong>
+              ). 최종 {dualForeignBalance >= 0 && dualKrwBalance >= 0 ? '환급' : '정산'} 금액은{' '}
+              <span className="text-sm sm:text-base font-black text-indigo-700 tabular-nums">
+                1인당 외화 {perF}, 원화 {perK}입니다.
+              </span>
+            </>
+          ),
+        })
       } else {
-        const balanceDesc =
-          collectedBalance > 0
-            ? `최종 차익은 +${formatMoney(collectedBalance, collectedCurrency)} 남음이며, 1인당 ${formatMoney(
-                Math.round(collectedBalance / safeHeadcount),
-                collectedCurrency
-              )}씩 돌려받으시면 됩니다.`
-            : collectedBalance < 0
-            ? `최종 차익은 -${formatMoney(
-                Math.abs(collectedBalance),
-                collectedCurrency
-              )} 부족하며, 1인당 ${formatMoney(
-                Math.round(Math.abs(collectedBalance) / safeHeadcount),
-                collectedCurrency
-              )}씩 추가로 정산하시면 됩니다.`
-            : '걷은 회비와 회비 지출이 딱 맞아 추가 정산이나 환급 금액이 없습니다.'
-
-        lines.push(
-          `모임 회비는 총 ${formatMoney(collectedTotalAmount, collectedCurrency)}을 걷어 그중 ${formatMoney(
-            collectedSpentAmount,
-            collectedCurrency
-          )}을 사용했습니다. ${balanceDesc}`
+        const colStr = formatMoney(collectedTotalAmount, collectedCurrency)
+        const spentStr = formatMoney(collectedSpentAmount, collectedCurrency)
+        const perValStr = formatMoney(
+          Math.round(Math.abs(collectedBalance) / safeHeadcount),
+          collectedCurrency
         )
+        const diffStr = formatMoney(Math.abs(collectedBalance), collectedCurrency)
+
+        if (collectedBalance > 0) {
+          entries.push({
+            plain: `모임 회비는 총 ${colStr}을 걷어 ${spentStr}을 사용했으며, 최종 차익은 +${diffStr} 남음으로 환급 금액은 1인당 ${perValStr}입니다.`,
+            node: (
+              <>
+                모임 회비는 총 <strong className="font-black text-slate-900 tabular-nums">{colStr}</strong>을 걷어{' '}
+                <strong className="font-black text-indigo-700 tabular-nums">{spentStr}</strong>을 사용했으며, 최종 차익은{' '}
+                <span className="text-sm sm:text-base font-black text-emerald-600 tabular-nums">+{diffStr} 남음</span>으로 환급 금액은{' '}
+                <span className="text-sm sm:text-base font-black text-indigo-700 underline decoration-indigo-200 underline-offset-4 tabular-nums">
+                  1인당 {perValStr}입니다.
+                </span>
+              </>
+            ),
+          })
+        } else if (collectedBalance < 0) {
+          entries.push({
+            plain: `모임 회비는 총 ${colStr}을 걷어 ${spentStr}을 사용했으며, 최종 차익은 -${diffStr} 부족으로 추가 정산 금액은 1인당 ${perValStr}입니다.`,
+            node: (
+              <>
+                모임 회비는 총 <strong className="font-black text-slate-900 tabular-nums">{colStr}</strong>을 걷어{' '}
+                <strong className="font-black text-indigo-700 tabular-nums">{spentStr}</strong>을 사용했으며, 최종 차익은{' '}
+                <span className="text-sm sm:text-base font-black text-rose-600 tabular-nums">-{diffStr} 부족</span>으로 추가 정산 금액은{' '}
+                <span className="text-sm sm:text-base font-black text-rose-600 underline decoration-rose-200 underline-offset-4 tabular-nums">
+                  1인당 {perValStr}입니다.
+                </span>
+              </>
+            ),
+          })
+        } else {
+          entries.push({
+            plain: `모임 회비는 총 ${colStr}을 걷어 ${spentStr}을 모두 사용했으며, 추가 정산 및 환급 금액은 1인당 ${formatMoney(0, collectedCurrency)}입니다.`,
+            node: (
+              <>
+                모임 회비는 총 <strong className="font-black text-slate-900 tabular-nums">{colStr}</strong>을 걷어{' '}
+                <strong className="font-black text-indigo-700 tabular-nums">{spentStr}</strong>을 모두 사용했으며, 추가 정산 및 환급 금액은{' '}
+                <span className="text-sm sm:text-base font-black text-emerald-600 tabular-nums">
+                  1인당 {formatMoney(0, collectedCurrency)}입니다.
+                </span>
+              </>
+            ),
+          })
+        }
       }
     }
 
-    // 3. 환전 금액 결산
+    // 4. 환전 금액 결산
     if (exchangeNum > 0) {
-      const exDesc =
-        exchangeBalance >= 0
-          ? `${formatMoney(exchangeBalance, tripCurrency)}이 남았습니다.`
-          : `환전액보다 ${formatMoney(Math.abs(exchangeBalance), tripCurrency)}을 더 사용했습니다.`
-      lines.push(
-        `환전한 돈 ${formatMoney(exchangeNum, tripCurrency)} 중 ${formatMoney(
-          exchangeActualTotal,
-          tripCurrency
-        )}을 사용해 ${exDesc}`
-      )
+      const exStr = formatMoney(exchangeNum, tripCurrency)
+      const exSpentStr = formatMoney(exchangeActualTotal, tripCurrency)
+      const exDiffStr = formatMoney(Math.abs(exchangeBalance), tripCurrency)
+      entries.push({
+        plain: `환전한 돈 ${exStr} 중 ${exSpentStr}을 사용해 ${
+          exchangeBalance >= 0 ? `${exDiffStr}이 남았습니다.` : `${exDiffStr}을 더 사용했습니다.`
+        }`,
+        node: (
+          <>
+            환전한 돈 <strong className="font-black text-slate-900 tabular-nums">{exStr}</strong> 중{' '}
+            <strong className="font-black text-indigo-700 tabular-nums">{exSpentStr}</strong>을 사용해{' '}
+            <span
+              className={`text-sm sm:text-base font-black tabular-nums ${
+                exchangeBalance >= 0 ? 'text-emerald-600' : 'text-rose-600'
+              }`}
+            >
+              {exchangeBalance >= 0 ? `${exDiffStr} 남음` : `${exDiffStr} 초과`}
+            </span>
+            입니다.
+          </>
+        ),
+      })
     }
 
-    // 4. 가장 지출이 컸던 카테고리 & 일차
+    // 5. 최다 지출 카테고리 & 일차
     if (!isOverseas) {
       const topCatKey = sortedAllCats[0]
       const topDay = [...dailyBars].sort((a, b) => b.val - a.val)[0]
@@ -376,21 +579,36 @@ export default function FinalSettlementView({
         const topCat = CATEGORIES[topCatKey]
         const catPct = pct(baseSumsForBar[topCatKey], baseTotalForBar).toFixed(0)
         const dayPct = pct(topDay.val, dailyTotalVal).toFixed(0)
-        lines.push(
-          `지출 비중이 가장 컸던 항목은 '${topCat.label}'(${won(
+        entries.push({
+          plain: `지출 비중이 가장 컸던 항목은 '${topCat.label}' ${won(
             baseSumsForBar[topCatKey]
-          )}, ${catPct}%)이며, 일정 중 지출이 가장 많았던 날은 ${topDay.day}일차(${won(
+          )} (${catPct}%)이며, 지출이 가장 많았던 날은 ${topDay.day}일차 ${won(
             topDay.val
-          )}, ${dayPct}%)였습니다.`
-        )
+          )} (${dayPct}%)였습니다.`,
+          node: (
+            <>
+              지출 비중이 가장 컸던 항목은{' '}
+              <strong className="text-sm font-black text-indigo-700">&lsquo;{topCat.label}&rsquo;</strong>{' '}
+              <span className="font-black text-slate-900 tabular-nums">
+                {won(baseSumsForBar[topCatKey])} ({catPct}%)
+              </span>
+              이며, 지출이 가장 많았던 날은{' '}
+              <strong className="text-sm font-black text-amber-700">{topDay.day}일차</strong>{' '}
+              <span className="font-black text-slate-900 tabular-nums">
+                {won(topDay.val)} ({dayPct}%)
+              </span>
+              였습니다.
+            </>
+          ),
+        })
       }
     }
 
-    return lines
+    return entries
   }, [
     isOverseas,
     tripTitle,
-    dayCount,
+    nightDayLabel,
     safeHeadcount,
     foreignActualTotal,
     tripCurrency,
@@ -398,6 +616,7 @@ export default function FinalSettlementView({
     diffTotal,
     expectedTotal,
     actualTotal,
+    groupBurdenInfo,
     isCollected,
     collectionData,
     isDualCollection,
@@ -422,7 +641,7 @@ export default function FinalSettlementView({
   ])
 
   const handleCopyNarrative = async () => {
-    const text = `[${tripTitle} 최종 결산 안내]\n${narrativeLines.map((l) => `• ${l}`).join('\n')}`
+    const text = `[${tripTitle} 최종 결산 안내]\n${narrativeItems.map((l) => `• ${l.plain}`).join('\n')}`
     try {
       await navigator.clipboard.writeText(text)
       setCopiedNarrative(true)
@@ -468,11 +687,14 @@ export default function FinalSettlementView({
             {!readOnly && (
               <button
                 type="button"
-                onClick={() => setSettleModalOpen(true)}
+                onClick={() => {
+                  setModalSelection(null)
+                  setSettleModalOpen(true)
+                }}
                 className="flex items-center gap-1.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 px-4 py-2.5 text-xs font-black text-white shadow-sm shadow-indigo-500/20 transition active:scale-95"
               >
                 <Calculator className="h-4 w-4" />
-                <span>{isSettled ? '최종 정산 수정' : '1/N 최종 정산하기'}</span>
+                <span>총액으로 정산하기</span>
               </button>
             )}
           </div>
@@ -1080,15 +1302,15 @@ export default function FinalSettlementView({
         </div>
 
         <ul className="space-y-2.5">
-          {narrativeLines.map((line, idx) => (
+          {narrativeItems.map((entry, idx) => (
             <li
               key={idx}
-              className="flex items-start gap-2.5 rounded-2xl bg-white/90 px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 leading-relaxed ring-1 ring-indigo-100 shadow-2xs"
+              className="flex items-start gap-2.5 rounded-2xl bg-white/95 px-4 py-3 text-xs sm:text-[13.5px] font-semibold text-slate-700 leading-relaxed ring-1 ring-indigo-100 shadow-2xs"
             >
-              <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-indigo-100 text-[11px] font-black text-indigo-700">
+              <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-indigo-600 text-[11px] font-black text-white">
                 {idx + 1}
               </span>
-              <span>{line}</span>
+              <span>{entry.node}</span>
             </li>
           ))}
         </ul>
@@ -1104,30 +1326,42 @@ export default function FinalSettlementView({
         tripType={tripType}
         tripCurrency={tripCurrency}
         readOnly={readOnly}
-        onOpenSettle={() => setSettleModalOpen(true)}
+        onOpenSettle={(sel) => {
+          setModalSelection(sel)
+          setSettleModalOpen(true)
+        }}
         showActionButtons={!readOnly}
       />
 
-      {/* 1/N 최종 정산 모달 */}
+      {/* 총액 / 체크된 일정 정산 모달 */}
       {!readOnly && (
         <SplitSettlementModal
           open={settleModalOpen}
-          onClose={() => setSettleModalOpen(false)}
+          onClose={() => {
+            setSettleModalOpen(false)
+            setModalSelection(null)
+          }}
           isCollection={false}
-          total={actualTotal}
-          foreignTotal={foreignActualTotal}
-          krwTotal={krwActualTotal}
+          total={modalSelection ? modalSelection.actualTotal : actualTotal}
+          foreignTotal={modalSelection ? modalSelection.foreignActual : foreignActualTotal}
+          krwTotal={modalSelection ? modalSelection.krwActual : krwActualTotal}
           defaultHeadcount={safeHeadcount}
-          tripTitle={`${tripTitle} 최종 결산`}
+          tripTitle={
+            modalSelection
+              ? `${tripTitle} (체크된 ${modalSelection.count}개 일정 정산)`
+              : `${tripTitle} 총액 정산`
+          }
           isSettled={isSettled}
           initialData={settlementData}
           onSave={(data) => {
             onSaveSettlement?.(data)
             setSettleModalOpen(false)
+            setModalSelection(null)
           }}
           onClear={() => {
             onClearSettlement?.()
             setSettleModalOpen(false)
+            setModalSelection(null)
           }}
           tripType={tripType}
           tripCurrency={tripCurrency}
@@ -1135,6 +1369,7 @@ export default function FinalSettlementView({
           onSaveCollection={(data) => {
             onSaveCollection?.(data)
             setSettleModalOpen(false)
+            setModalSelection(null)
           }}
         />
       )}
