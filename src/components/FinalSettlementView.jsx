@@ -10,9 +10,11 @@ import {
   TrendingUp,
   Calculator,
   WalletCards,
-  Ban,
+  FileText,
+  Copy,
+  Check,
 } from 'lucide-react'
-import { CATEGORIES, CATEGORY_KEYS, won, formatMoney, getCurrency } from '../data'
+import { CATEGORIES, CATEGORY_KEYS, won, formatMoney, getCurrency, getDayColor } from '../data'
 import SplitSettlementModal from './SplitSettlementModal'
 import CheckedSettlementPanel from './CheckedSettlementPanel'
 
@@ -50,8 +52,11 @@ export default function FinalSettlementView({
   readOnly = false,
 }) {
   const [settleModalOpen, setSettleModalOpen] = useState(false)
+  const [copiedNarrative, setCopiedNarrative] = useState(false)
+
   const isOverseas = tripType === 'overseas' && tripCurrency !== 'KRW'
   const currencyInfo = getCurrency(tripCurrency)
+  const safeHeadcount = Math.max(1, Number(headcount) || 1)
 
   const validItems = useMemo(() => items.filter((i) => !i?.isSkipped), [items])
   const skippedCount = useMemo(() => items.filter((i) => Boolean(i?.isSkipped)).length, [items])
@@ -126,43 +131,25 @@ export default function FinalSettlementView({
   )
   const collectedTotalAmount = Number(collectionData?.totalCollected) || 0
   const collectedCurrency = collectionData?.currency || (isOverseas ? tripCurrency : 'KRW')
-  const collectedBalance = collectedTotalAmount - (isOverseas && collectedCurrency !== 'KRW' ? feeForeignActual : isOverseas ? feeKrwActual : feeActualTotal)
-  const dualForeignBalance = (Number(collectionData?.foreignCollected) || 0) - feeForeignActual
-  const dualKrwBalance = (Number(collectionData?.krwCollected) || 0) - feeKrwActual
+  const collectedSpentAmount =
+    isOverseas && collectedCurrency !== 'KRW'
+      ? feeForeignActual
+      : isOverseas
+      ? feeKrwActual
+      : feeActualTotal
+  const collectedBalance = collectedTotalAmount - collectedSpentAmount
+
+  const dualForeignCollected = Number(collectionData?.foreignCollected) || 0
+  const dualKrwCollected = Number(collectionData?.krwCollected) || 0
+  const dualForeignBalance = dualForeignCollected - feeForeignActual
+  const dualKrwBalance = dualKrwCollected - feeKrwActual
 
   const exchangeNum = Number(exchangedAmount) || 0
   const exchangeBalance = exchangeNum - exchangeActualTotal
 
-  // 일차별 최종 결산 요약
-  const dailySummary = useMemo(() => {
-    return Array.from({ length: dayCount }, (_, idx) => {
-      const d = idx + 1
-      const dayList = validItems.filter((i) => Number(i.day) === d)
-      const act = dayList.reduce((s, i) => s + getActual(i), 0)
-      const exp = dayList.reduce((s, i) => s + getExpected(i), 0)
-      const fAct = dayList.filter(isForeignItem).reduce((s, i) => s + getActual(i), 0)
-      const kAct = dayList.filter(isKrwItem).reduce((s, i) => s + getActual(i), 0)
-      return { day: d, count: dayList.length, act, exp, fAct, kAct }
-    })
-  }, [validItems, dayCount])
-
-  // 카테고리별 최종 실제 지출 요약
-  const categorySummary = useMemo(() => {
-    return CATEGORY_KEYS.map((k) => {
-      const list = validItems.filter((i) => i.category === k)
-      const act = list.reduce((s, i) => s + getActual(i), 0)
-      const exp = list.reduce((s, i) => s + getExpected(i), 0)
-      const fAct = list.filter(isForeignItem).reduce((s, i) => s + getActual(i), 0)
-      const kAct = list.filter(isKrwItem).reduce((s, i) => s + getActual(i), 0)
-      return { key: k, cat: CATEGORIES[k], count: list.length, act, exp, fAct, kAct }
-    })
-      .filter((row) => row.act > 0 || row.exp > 0)
-      .sort((a, b) => b.act - a.act || b.exp - a.exp)
-  }, [validItems])
-
-  const safeHeadcount = Math.max(1, Number(headcount) || 1)
-
-  // 카테고리별 지출 비율 바 데이터 (실시간 정산에서 최종 결산으로 이동)
+  // ========================================================
+  // 카테고리별 지출 비율 바 데이터
+  // ========================================================
   const isActualStarted = actualTotal > 0
   const allCatActualSums = useMemo(() => {
     const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
@@ -244,238 +231,626 @@ export default function FinalSettlementView({
     [baseKrwSumsForBar]
   )
 
+  // ========================================================
+  // 일차별 최종 지출 그래프 데이터 (카테고리별 지출비율처럼 가로 누적 바 + 금액/퍼센트)
+  // ========================================================
+  const dailyBars = useMemo(() => {
+    return Array.from({ length: dayCount }, (_, idx) => {
+      const d = idx + 1
+      const dayList = validItems.filter((i) => Number(i.day) === d)
+      const act = dayList.reduce((s, i) => s + getActual(i), 0)
+      const exp = dayList.reduce((s, i) => s + getExpected(i), 0)
+      const fAct = dayList.filter(isForeignItem).reduce((s, i) => s + getActual(i), 0)
+      const fExp = dayList.filter(isForeignItem).reduce((s, i) => s + getExpected(i), 0)
+      const kAct = dayList.filter(isKrwItem).reduce((s, i) => s + getActual(i), 0)
+      const kExp = dayList.filter(isKrwItem).reduce((s, i) => s + getExpected(i), 0)
+      return {
+        day: d,
+        color: getDayColor(d),
+        val: isActualStarted ? act : exp,
+        fVal: isForeignActualStarted ? fAct : fExp,
+        kVal: isKrwActualStarted ? kAct : kExp,
+      }
+    })
+  }, [validItems, dayCount, isActualStarted, isForeignActualStarted, isKrwActualStarted])
+
+  const dailyTotalVal = useMemo(() => dailyBars.reduce((s, d) => s + d.val, 0), [dailyBars])
+  const dailyForeignTotalVal = useMemo(() => dailyBars.reduce((s, d) => s + d.fVal, 0), [dailyBars])
+  const dailyKrwTotalVal = useMemo(() => dailyBars.reduce((s, d) => s + d.kVal, 0), [dailyBars])
+
+  // ========================================================
+  // 동행자들이 이해하기 쉽게 말로 풀어쓴 최종 결산 리포트 문장 생성
+  // ========================================================
+  const narrativeLines = useMemo(() => {
+    const lines = []
+
+    // 1. 총 지출 및 1인당 부담액
+    if (isOverseas) {
+      lines.push(
+        `이번 ${tripTitle} (${dayCount}일 일정 · 총 ${safeHeadcount}명)의 최종 지출 총액은 현지 외화 ${formatMoney(
+          foreignActualTotal,
+          tripCurrency
+        )}, 원화 ${won(krwActualTotal)}입니다.`
+      )
+      lines.push(
+        `전체 지출을 ${safeHeadcount}명이 똑같이 나누면 1인당 현지 외화 ${formatMoney(
+          Math.round(foreignActualTotal / safeHeadcount),
+          tripCurrency
+        )}과 원화 ${won(Math.round(krwActualTotal / safeHeadcount))}을 부담하게 됩니다.`
+      )
+    } else {
+      const diffSentence =
+        diffTotal > 0
+          ? `당초 예상 경비(${won(expectedTotal)})보다 ${won(diffTotal)}을 더 사용했습니다.`
+          : diffTotal < 0
+          ? `당초 예상 경비(${won(expectedTotal)})보다 ${won(Math.abs(diffTotal))}을 절약했습니다.`
+          : `당초 예상 경비(${won(expectedTotal)})와 정확히 일치합니다.`
+
+      lines.push(
+        `이번 ${tripTitle} (${dayCount}일 일정 · 총 ${safeHeadcount}명)의 최종 지출 총액은 ${won(
+          actualTotal
+        )}이며, ${diffSentence}`
+      )
+      lines.push(
+        `전체 지출을 ${safeHeadcount}명이 1/N로 나누면 1인당 최종 부담 금액은 ${won(
+          Math.round(actualTotal / safeHeadcount)
+        )}입니다.`
+      )
+    }
+
+    // 2. 회비 결산 (걷은 금액 / 쓴 금액 / 차익 / 1인당 환급 또는 추가)
+    if (isCollected && collectionData) {
+      if (isDualCollection) {
+        const fText =
+          dualForeignBalance >= 0
+            ? `${formatMoney(dualForeignBalance, tripCurrency)}이 남아 1인당 ${formatMoney(
+                Math.round(dualForeignBalance / safeHeadcount),
+                tripCurrency
+              )}씩 환급받습니다`
+            : `${formatMoney(Math.abs(dualForeignBalance), tripCurrency)}이 부족해 1인당 ${formatMoney(
+                Math.round(Math.abs(dualForeignBalance) / safeHeadcount),
+                tripCurrency
+              )}씩 추가 정산이 필요합니다`
+        const kText =
+          dualKrwBalance >= 0
+            ? `${won(dualKrwBalance)}이 남아 1인당 ${won(
+                Math.round(dualKrwBalance / safeHeadcount)
+              )}씩 환급받습니다`
+            : `${won(Math.abs(dualKrwBalance))}이 부족해 1인당 ${won(
+                Math.round(Math.abs(dualKrwBalance) / safeHeadcount)
+              )}씩 추가 정산이 필요합니다`
+
+        lines.push(
+          `회비는 외화 ${formatMoney(dualForeignCollected, tripCurrency)}을 걷어 ${formatMoney(
+            feeForeignActual,
+            tripCurrency
+          )}을 사용했고(${fText}), 원화는 ${won(dualKrwCollected)}을 걷어 ${won(
+            feeKrwActual
+          )}을 사용했습니다(${kText}).`
+        )
+      } else {
+        const balanceDesc =
+          collectedBalance > 0
+            ? `최종 차익은 +${formatMoney(collectedBalance, collectedCurrency)} 남음이며, 1인당 ${formatMoney(
+                Math.round(collectedBalance / safeHeadcount),
+                collectedCurrency
+              )}씩 돌려받으시면 됩니다.`
+            : collectedBalance < 0
+            ? `최종 차익은 -${formatMoney(
+                Math.abs(collectedBalance),
+                collectedCurrency
+              )} 부족하며, 1인당 ${formatMoney(
+                Math.round(Math.abs(collectedBalance) / safeHeadcount),
+                collectedCurrency
+              )}씩 추가로 정산하시면 됩니다.`
+            : '걷은 회비와 회비 지출이 딱 맞아 추가 정산이나 환급 금액이 없습니다.'
+
+        lines.push(
+          `모임 회비는 총 ${formatMoney(collectedTotalAmount, collectedCurrency)}을 걷어 그중 ${formatMoney(
+            collectedSpentAmount,
+            collectedCurrency
+          )}을 사용했습니다. ${balanceDesc}`
+        )
+      }
+    }
+
+    // 3. 환전 금액 결산
+    if (exchangeNum > 0) {
+      const exDesc =
+        exchangeBalance >= 0
+          ? `${formatMoney(exchangeBalance, tripCurrency)}이 남았습니다.`
+          : `환전액보다 ${formatMoney(Math.abs(exchangeBalance), tripCurrency)}을 더 사용했습니다.`
+      lines.push(
+        `환전한 돈 ${formatMoney(exchangeNum, tripCurrency)} 중 ${formatMoney(
+          exchangeActualTotal,
+          tripCurrency
+        )}을 사용해 ${exDesc}`
+      )
+    }
+
+    // 4. 가장 지출이 컸던 카테고리 & 일차
+    if (!isOverseas) {
+      const topCatKey = sortedAllCats[0]
+      const topDay = [...dailyBars].sort((a, b) => b.val - a.val)[0]
+      if (topCatKey && topDay && topDay.val > 0) {
+        const topCat = CATEGORIES[topCatKey]
+        const catPct = pct(baseSumsForBar[topCatKey], baseTotalForBar).toFixed(0)
+        const dayPct = pct(topDay.val, dailyTotalVal).toFixed(0)
+        lines.push(
+          `지출 비중이 가장 컸던 항목은 '${topCat.label}'(${won(
+            baseSumsForBar[topCatKey]
+          )}, ${catPct}%)이며, 일정 중 지출이 가장 많았던 날은 ${topDay.day}일차(${won(
+            topDay.val
+          )}, ${dayPct}%)였습니다.`
+        )
+      }
+    }
+
+    return lines
+  }, [
+    isOverseas,
+    tripTitle,
+    dayCount,
+    safeHeadcount,
+    foreignActualTotal,
+    tripCurrency,
+    krwActualTotal,
+    diffTotal,
+    expectedTotal,
+    actualTotal,
+    isCollected,
+    collectionData,
+    isDualCollection,
+    dualForeignBalance,
+    dualKrwBalance,
+    dualForeignCollected,
+    feeForeignActual,
+    dualKrwCollected,
+    feeKrwActual,
+    collectedBalance,
+    collectedCurrency,
+    collectedTotalAmount,
+    collectedSpentAmount,
+    exchangeNum,
+    exchangeBalance,
+    exchangeActualTotal,
+    sortedAllCats,
+    dailyBars,
+    baseSumsForBar,
+    baseTotalForBar,
+    dailyTotalVal,
+  ])
+
+  const handleCopyNarrative = async () => {
+    const text = `[${tripTitle} 최종 결산 안내]\n${narrativeLines.map((l) => `• ${l}`).join('\n')}`
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedNarrative(true)
+      setTimeout(() => setCopiedNarrative(false), 2000)
+    } catch {
+      // ignore
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* ======================================================== */}
-      {/* 1. 최종 결산 요약 히어로 카드 */}
+      {/* 1. 통합 카드: 여행 결산 요약 + 회비 결산 + 카테고리별 지출 비율 + 일차별 최종 지출 그래프 */}
       {/* ======================================================== */}
-      <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/90 sm:p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="grid h-10 w-10 place-items-center rounded-2xl bg-indigo-600 text-white shadow-sm shadow-indigo-500/20">
-              <Receipt className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-black text-slate-900">여행 최종 결산</h2>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-black ring-1 ${
-                    isSettled
-                      ? 'bg-amber-100 text-amber-900 ring-amber-300'
-                      : 'bg-slate-100 text-slate-600 ring-slate-200'
-                  }`}
-                >
-                  <CheckCircle2 className="h-3 w-3" />
-                  {isSettled ? '최종 정산완료' : '결산 진행중'}
-                </span>
+      <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/90 sm:p-6 space-y-6">
+        {/* 1-1) 여행 결산 요약 헤더 & 핵심 금액 */}
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-10 w-10 place-items-center rounded-2xl bg-indigo-600 text-white shadow-sm shadow-indigo-500/20">
+                <Receipt className="h-5 w-5" />
+              </span>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-black text-slate-900">여행 결산 요약</h2>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-black ring-1 ${
+                      isSettled
+                        ? 'bg-amber-100 text-amber-900 ring-amber-300'
+                        : 'bg-slate-100 text-slate-600 ring-slate-200'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    {isSettled ? '최종 정산완료' : '결산 진행중'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {tripTitle} · 총 {safeHeadcount}명 · 실제 입력 {actualEnteredCount}건 / 방문 제외 {skippedCount}건
+                </p>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {tripTitle} · 총 {safeHeadcount}명 · 실제 입력 {actualEnteredCount}건 / 방문 제외 {skippedCount}건
-              </p>
             </div>
+
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => setSettleModalOpen(true)}
+                className="flex items-center gap-1.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 px-4 py-2.5 text-xs font-black text-white shadow-sm shadow-indigo-500/20 transition active:scale-95"
+              >
+                <Calculator className="h-4 w-4" />
+                <span>{isSettled ? '최종 정산 수정' : '1/N 최종 정산하기'}</span>
+              </button>
+            )}
           </div>
 
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => setSettleModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 px-4 py-2.5 text-xs font-black text-white shadow-sm shadow-indigo-500/20 transition active:scale-95"
-            >
-              <Calculator className="h-4 w-4" />
-              <span>{isSettled ? '최종 정산 수정' : '1/N 최종 정산하기'}</span>
-            </button>
+          {isOverseas ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-2xl bg-indigo-50/70 p-4 ring-1 ring-indigo-200/70">
+                <span className="flex items-center gap-1 text-[11px] font-bold text-indigo-700">
+                  <Coins className="h-3.5 w-3.5" /> 현지 외화 최종 지출 ({currencyInfo.code})
+                </span>
+                <p className="mt-1.5 text-2xl font-black text-slate-900 tabular-nums">
+                  {formatMoney(foreignActualTotal, tripCurrency)}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 font-semibold">
+                  예상 {formatMoney(foreignExpectedTotal, tripCurrency)}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-emerald-50/70 p-4 ring-1 ring-emerald-200/70">
+                <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                  <Wallet className="h-3.5 w-3.5" /> 원화(KRW) 최종 지출
+                </span>
+                <p className="mt-1.5 text-2xl font-black text-slate-900 tabular-nums">
+                  {won(krwActualTotal)}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 font-semibold">
+                  예상 {won(krwExpectedTotal)}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/80">
+                <span className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
+                  <Users className="h-3.5 w-3.5 text-indigo-500" /> 1인당 현지 외화 ({safeHeadcount}명)
+                </span>
+                <p className="mt-1.5 text-2xl font-black text-indigo-700 tabular-nums">
+                  {formatMoney(Math.round(foreignActualTotal / safeHeadcount), tripCurrency)}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-400">실제 외화 지출 1/N 기준</p>
+              </div>
+
+              <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/80">
+                <span className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
+                  <Users className="h-3.5 w-3.5 text-emerald-600" /> 1인당 원화 ({safeHeadcount}명)
+                </span>
+                <p className="mt-1.5 text-2xl font-black text-emerald-700 tabular-nums">
+                  {won(Math.round(krwActualTotal / safeHeadcount))}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-400">실제 원화 지출 1/N 기준</p>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl bg-indigo-50/70 p-4 ring-1 ring-indigo-200/70">
+                <span className="flex items-center gap-1 text-[11px] font-bold text-indigo-700">
+                  <Wallet className="h-3.5 w-3.5" /> 최종 지출 총액
+                </span>
+                <p className="mt-1.5 text-2xl sm:text-3xl font-black text-slate-900 tabular-nums">
+                  {won(actualTotal)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 font-semibold">
+                  당초 예상 경비: {won(expectedTotal)}
+                </p>
+              </div>
+
+              <div
+                className={`rounded-2xl p-4 ring-1 ${
+                  diffTotal > 0
+                    ? 'bg-rose-50/70 ring-rose-200'
+                    : diffTotal < 0
+                    ? 'bg-emerald-50/70 ring-emerald-200'
+                    : 'bg-slate-50 ring-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
+                  {diffTotal > 0 ? (
+                    <TrendingUp className="h-3.5 w-3.5 text-rose-600" />
+                  ) : (
+                    <TrendingDown className="h-3.5 w-3.5 text-emerald-600" />
+                  )}
+                  예산 대비 최종 손익
+                </span>
+                <p
+                  className={`mt-1.5 text-2xl sm:text-3xl font-black tabular-nums ${
+                    diffTotal > 0
+                      ? 'text-rose-700'
+                      : diffTotal < 0
+                      ? 'text-emerald-700'
+                      : 'text-slate-800'
+                  }`}
+                >
+                  {diffTotal > 0
+                    ? `+${won(diffTotal)} 초과`
+                    : diffTotal < 0
+                    ? `-${won(Math.abs(diffTotal))} 절약`
+                    : '0원 일치'}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">전체 본 일정 실제 vs 예상 비교</p>
+              </div>
+
+              <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/80">
+                <span className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
+                  <Users className="h-3.5 w-3.5 text-indigo-600" /> 1인당 최종 부담액 ({safeHeadcount}명)
+                </span>
+                <p className="mt-1.5 text-2xl sm:text-3xl font-black text-indigo-700 tabular-nums">
+                  {won(Math.round(actualTotal / safeHeadcount))}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  최종 지출 총액 ÷ {safeHeadcount}명
+                </p>
+              </div>
+            </div>
           )}
         </div>
 
-        {/* 총 실제 지출 / 예상 대비 차이 / 1인당 최종 부담액 */}
-        {isOverseas ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl bg-indigo-50/70 p-4 ring-1 ring-indigo-200/70">
-              <span className="flex items-center gap-1 text-[11px] font-bold text-indigo-700">
-                <Coins className="h-3.5 w-3.5" /> 현지 외화 최종 지출 ({currencyInfo.code})
-              </span>
-              <p className="mt-1.5 text-2xl font-black text-slate-900 tabular-nums">
-                {formatMoney(foreignActualTotal, tripCurrency)}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500 font-semibold">
-                예상 {formatMoney(foreignExpectedTotal, tripCurrency)}
-              </p>
+        {/* 1-2) 회비 결산 (걷은 금액 / 사용한 금액 / 차익) + 환전 (있을 경우) */}
+        {(isCollected || exchangeNum > 0) && (
+          <div className="border-t border-slate-100 pt-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <WalletCards className="h-4 w-4 text-emerald-600" />
+              <h3 className="text-sm font-extrabold text-slate-800">회비 · 환전 결산</h3>
             </div>
 
-            <div className="rounded-2xl bg-emerald-50/70 p-4 ring-1 ring-emerald-200/70">
-              <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-                <Wallet className="h-3.5 w-3.5" /> 원화(KRW) 최종 지출
-              </span>
-              <p className="mt-1.5 text-2xl font-black text-slate-900 tabular-nums">
-                {won(krwActualTotal)}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500 font-semibold">
-                예상 {won(krwExpectedTotal)}
-              </p>
-            </div>
+            {isCollected && collectionData && (
+              isDualCollection ? (
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  <div className="rounded-2xl bg-indigo-50/50 p-3.5 ring-1 ring-indigo-100">
+                    <p className="text-xs font-black text-indigo-700 mb-2">현지 외화 회비 ({currencyInfo.code})</p>
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-xl bg-white p-2.5 ring-1 ring-indigo-100">
+                        <span className="text-[10px] font-bold text-slate-500 block">걷은 회비</span>
+                        <p className="mt-0.5 text-sm font-black text-slate-900 tabular-nums">
+                          {formatMoney(dualForeignCollected, tripCurrency)}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-white p-2.5 ring-1 ring-indigo-100">
+                        <span className="text-[10px] font-bold text-slate-500 block">사용한 회비</span>
+                        <p className="mt-0.5 text-sm font-black text-indigo-700 tabular-nums">
+                          {formatMoney(feeForeignActual, tripCurrency)}
+                        </p>
+                      </div>
+                      <div className={`rounded-xl p-2.5 ring-1 ${dualForeignBalance < 0 ? 'bg-rose-50 ring-rose-200' : 'bg-emerald-50 ring-emerald-200'}`}>
+                        <span className="text-[10px] font-bold text-slate-600 block">차익</span>
+                        <p className={`mt-0.5 text-sm font-black tabular-nums ${dualForeignBalance < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                          {dualForeignBalance >= 0
+                            ? `+${formatMoney(dualForeignBalance, tripCurrency)}`
+                            : `-${formatMoney(Math.abs(dualForeignBalance), tripCurrency)}`}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
 
-            <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/80">
-              <span className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
-                <Users className="h-3.5 w-3.5 text-indigo-500" /> 1인당 현지 외화 ({safeHeadcount}명)
-              </span>
-              <p className="mt-1.5 text-2xl font-black text-indigo-700 tabular-nums">
-                {formatMoney(Math.round(foreignActualTotal / safeHeadcount), tripCurrency)}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-400">실제 외화 지출 1/N 기준</p>
-            </div>
+                  <div className="rounded-2xl bg-slate-50 p-3.5 ring-1 ring-slate-200/80">
+                    <p className="text-xs font-black text-slate-700 mb-2">원화 회비 (KRW ₩)</p>
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-xl bg-white p-2.5 ring-1 ring-slate-200">
+                        <span className="text-[10px] font-bold text-slate-500 block">걷은 회비</span>
+                        <p className="mt-0.5 text-sm font-black text-slate-900 tabular-nums">
+                          {won(dualKrwCollected)}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-white p-2.5 ring-1 ring-slate-200">
+                        <span className="text-[10px] font-bold text-slate-500 block">사용한 회비</span>
+                        <p className="mt-0.5 text-sm font-black text-indigo-700 tabular-nums">
+                          {won(feeKrwActual)}
+                        </p>
+                      </div>
+                      <div className={`rounded-xl p-2.5 ring-1 ${dualKrwBalance < 0 ? 'bg-rose-50 ring-rose-200' : 'bg-emerald-50 ring-emerald-200'}`}>
+                        <span className="text-[10px] font-bold text-slate-600 block">차익</span>
+                        <p className={`mt-0.5 text-sm font-black tabular-nums ${dualKrwBalance < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                          {dualKrwBalance >= 0 ? `+${won(dualKrwBalance)}` : `-${won(Math.abs(dualKrwBalance))}`}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-2xl bg-slate-50/90 p-3.5 ring-1 ring-slate-200/70">
+                    <span className="text-[11px] font-bold text-slate-500 block">걷은 회비</span>
+                    <p className="mt-1 text-xl font-black text-slate-900 tabular-nums">
+                      {formatMoney(collectedTotalAmount, collectedCurrency)}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-400">
+                      1인당 {formatMoney(Math.round(collectedTotalAmount / safeHeadcount), collectedCurrency)}씩 모금
+                    </p>
+                  </div>
 
-            <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/80">
-              <span className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
-                <Users className="h-3.5 w-3.5 text-emerald-600" /> 1인당 원화 ({safeHeadcount}명)
-              </span>
-              <p className="mt-1.5 text-2xl font-black text-emerald-700 tabular-nums">
-                {won(Math.round(krwActualTotal / safeHeadcount))}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-400">실제 원화 지출 1/N 기준</p>
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-2xl bg-indigo-50/70 p-4 ring-1 ring-indigo-200/70">
-              <span className="flex items-center gap-1 text-[11px] font-bold text-indigo-700">
-                <Wallet className="h-3.5 w-3.5" /> 최종 실제 지출 총액
-              </span>
-              <p className="mt-1.5 text-2xl sm:text-3xl font-black text-slate-900 tabular-nums">
-                {won(actualTotal)}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 font-semibold">
-                당초 예상 경비: {won(expectedTotal)}
-              </p>
-            </div>
+                  <div className="rounded-2xl bg-slate-50/90 p-3.5 ring-1 ring-slate-200/70">
+                    <span className="text-[11px] font-bold text-slate-500 block">사용한 회비</span>
+                    <p className="mt-1 text-xl font-black text-indigo-700 tabular-nums">
+                      {formatMoney(collectedSpentAmount, collectedCurrency)}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-400">타임라인 &apos;회비&apos; 체크 지출 합계</p>
+                  </div>
 
-            <div
-              className={`rounded-2xl p-4 ring-1 ${
-                diffTotal > 0
-                  ? 'bg-rose-50/70 ring-rose-200'
-                  : diffTotal < 0
-                  ? 'bg-emerald-50/70 ring-emerald-200'
-                  : 'bg-slate-50 ring-slate-200'
-              }`}
-            >
-              <span className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
-                {diffTotal > 0 ? (
-                  <TrendingUp className="h-3.5 w-3.5 text-rose-600" />
-                ) : (
-                  <TrendingDown className="h-3.5 w-3.5 text-emerald-600" />
-                )}
-                예산 대비 최종 손익
-              </span>
-              <p
-                className={`mt-1.5 text-2xl sm:text-3xl font-black tabular-nums ${
-                  diffTotal > 0
-                    ? 'text-rose-700'
-                    : diffTotal < 0
-                    ? 'text-emerald-700'
-                    : 'text-slate-800'
-                }`}
-              >
-                {diffTotal > 0
-                  ? `+${won(diffTotal)} 초과`
-                  : diffTotal < 0
-                  ? `-${won(Math.abs(diffTotal))} 절약`
-                  : '0원 일치'}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">전체 본 일정 실제 vs 예상 비교</p>
-            </div>
+                  <div
+                    className={`rounded-2xl p-3.5 ring-1 ${
+                      collectedBalance < 0
+                        ? 'bg-rose-50/70 ring-rose-200'
+                        : 'bg-emerald-50/70 ring-emerald-200'
+                    }`}
+                  >
+                    <span className="text-[11px] font-bold text-slate-600 block">회비 차익 (남은 돈 / 부족)</span>
+                    <p
+                      className={`mt-1 text-xl font-black tabular-nums ${
+                        collectedBalance < 0 ? 'text-rose-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {collectedBalance >= 0
+                        ? `+${formatMoney(collectedBalance, collectedCurrency)} 남음`
+                        : `-${formatMoney(Math.abs(collectedBalance), collectedCurrency)} 부족`}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-500">
+                      1인당 {collectedBalance >= 0 ? '환급' : '추가 분담'}{' '}
+                      <strong>
+                        {formatMoney(Math.round(Math.abs(collectedBalance) / safeHeadcount), collectedCurrency)}
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+              )
+            )}
 
-            <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/80">
-              <span className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
-                <Users className="h-3.5 w-3.5 text-indigo-600" /> 1인당 최종 부담액 ({safeHeadcount}명)
-              </span>
-              <p className="mt-1.5 text-2xl sm:text-3xl font-black text-indigo-700 tabular-nums">
-                {won(Math.round(actualTotal / safeHeadcount))}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                실제 지출 총액 ÷ {safeHeadcount}명
-              </p>
-            </div>
+            {exchangeNum > 0 && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-1">
+                <div className="rounded-2xl bg-amber-50/50 p-3.5 ring-1 ring-amber-200/70">
+                  <span className="text-[11px] font-bold text-amber-800 block">환전한 금액</span>
+                  <p className="mt-1 text-lg font-black text-slate-900 tabular-nums">
+                    {formatMoney(exchangeNum, tripCurrency)}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-amber-50/50 p-3.5 ring-1 ring-amber-200/70">
+                  <span className="text-[11px] font-bold text-amber-800 block">환전 사용 금액</span>
+                  <p className="mt-1 text-lg font-black text-indigo-700 tabular-nums">
+                    {formatMoney(exchangeActualTotal, tripCurrency)}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-amber-50/50 p-3.5 ring-1 ring-amber-200/70">
+                  <span className="text-[11px] font-bold text-amber-800 block">환전 차익</span>
+                  <p className={`mt-1 text-lg font-black tabular-nums ${exchangeBalance < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                    {exchangeBalance >= 0
+                      ? `+${formatMoney(exchangeBalance, tripCurrency)} 남음`
+                      : `-${formatMoney(Math.abs(exchangeBalance), tripCurrency)} 부족`}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         )}
-      </section>
 
-      {/* ======================================================== */}
-      {/* 1-2. 카테고리별 지출 비율 바 & 범례 (실시간 정산에서 이동) */}
-      {/* ======================================================== */}
-      <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/90 sm:p-6 space-y-5">
-        {isOverseas ? (
-          <>
-            <div>
-              <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
-                <span className="flex items-center gap-1 font-bold text-indigo-700">
-                  <Coins className="h-3.5 w-3.5" />
-                  현지 외화 ({currencyInfo.symbol}) 지출 비율 ({isForeignActualStarted ? '실제 외화 기준' : '예상 외화 기준'})
-                </span>
-                <span>{sortedForeignCats.length}개 카테고리</span>
-              </div>
-              <div className="flex h-10 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
-                {sortedForeignCats.map((k) => {
-                  const catObj = CATEGORIES[k]
-                  const p = pct(baseForeignSumsForBar[k], baseForeignTotalForBar)
-                  if (p <= 0) return null
-                  return (
-                    <div
-                      key={k}
-                      className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl`}
-                      style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
-                      title={`${catObj.label}: ${formatMoney(baseForeignSumsForBar[k], tripCurrency)} (${p.toFixed(1)}%)`}
-                    >
-                      {p >= 5 && (
-                        <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
-                          {catObj.label}
+        {/* 1-3) 카테고리별 지출 비율 + 일차별 최종 지출 가로 그래프 (같은 통합 카드 안) */}
+        <div className="border-t border-slate-100 pt-5 space-y-5">
+          {/* A. 카테고리별 지출 비율 */}
+          {isOverseas ? (
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
+                  <span className="flex items-center gap-1 font-bold text-indigo-700">
+                    <Coins className="h-3.5 w-3.5" />
+                    카테고리별 지출 비율 · 현지 외화 ({currencyInfo.symbol})
+                  </span>
+                  <span>{sortedForeignCats.length}개 카테고리</span>
+                </div>
+                <div className="flex h-10 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
+                  {sortedForeignCats.map((k) => {
+                    const catObj = CATEGORIES[k]
+                    const p = pct(baseForeignSumsForBar[k], baseForeignTotalForBar)
+                    if (p <= 0) return null
+                    return (
+                      <div
+                        key={k}
+                        className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl`}
+                        style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
+                        title={`${catObj.label}: ${formatMoney(baseForeignSumsForBar[k], tripCurrency)} (${p.toFixed(1)}%)`}
+                      >
+                        {p >= 5 && (
+                          <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
+                            {catObj.label}
+                          </span>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  {sortedForeignCats.map((k) => {
+                    const catObj = CATEGORIES[k]
+                    const val = baseForeignSumsForBar[k]
+                    const p = pct(val, baseForeignTotalForBar)
+                    return (
+                      <span
+                        key={k}
+                        className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
+                      >
+                        <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
+                        <span>{catObj.label}</span>
+                        <span className="font-bold tabular-nums text-slate-900">
+                          {formatMoney(val, tripCurrency)}
                         </span>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                {sortedForeignCats.map((k) => {
-                  const catObj = CATEGORIES[k]
-                  const val = baseForeignSumsForBar[k]
-                  const p = pct(val, baseForeignTotalForBar)
-                  return (
-                    <span
-                      key={k}
-                      className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
-                    >
-                      <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
-                      <span>{catObj.label}</span>
-                      <span className="font-bold tabular-nums text-slate-900">
-                        {formatMoney(val, tripCurrency)}
+                        <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
                       </span>
-                      <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
-                    </span>
-                  )
-                })}
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
+                  <span className="flex items-center gap-1 font-bold text-slate-700">
+                    <Wallet className="h-3.5 w-3.5 text-slate-600" />
+                    카테고리별 지출 비율 · 원화 (₩)
+                  </span>
+                  <span>{sortedKrwCats.length}개 카테고리</span>
+                </div>
+                <div className="flex h-10 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
+                  {sortedKrwCats.map((k) => {
+                    const catObj = CATEGORIES[k]
+                    const p = pct(baseKrwSumsForBar[k], baseKrwTotalForBar)
+                    if (p <= 0) return null
+                    return (
+                      <div
+                        key={k}
+                        className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl`}
+                        style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
+                        title={`${catObj.label}: ${won(baseKrwSumsForBar[k])} (${p.toFixed(1)}%)`}
+                      >
+                        {p >= 5 && (
+                          <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
+                            {catObj.label}
+                          </span>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  {sortedKrwCats.map((k) => {
+                    const catObj = CATEGORIES[k]
+                    const val = baseKrwSumsForBar[k]
+                    const p = pct(val, baseKrwTotalForBar)
+                    return (
+                      <span
+                        key={k}
+                        className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
+                      >
+                        <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
+                        <span>{catObj.label}</span>
+                        <span className="font-bold tabular-nums text-slate-900">
+                          {formatShortMoney(val, 'KRW')}
+                        </span>
+                        <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
+                      </span>
+                    )
+                  })}
+                </div>
               </div>
             </div>
-
-            <div className="pt-3 border-t border-slate-100">
+          ) : (
+            <div>
               <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
-                <span className="flex items-center gap-1 font-bold text-slate-700">
-                  <Wallet className="h-3.5 w-3.5 text-slate-600" />
-                  원화 (₩) 지출 비율 ({isKrwActualStarted ? '실제 원화 기준' : '예상 원화 기준'})
+                <span className="font-bold text-slate-700">
+                  카테고리별 지출 비율 ({isActualStarted ? '실제 지출액 기준' : '예상 지출액 기준'})
                 </span>
-                <span>{sortedKrwCats.length}개 카테고리</span>
+                <span>{sortedAllCats.length}개 카테고리</span>
               </div>
-              <div className="flex h-10 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
-                {sortedKrwCats.map((k) => {
+              <div className="flex h-11 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
+                {sortedAllCats.map((k) => {
                   const catObj = CATEGORIES[k]
-                  const p = pct(baseKrwSumsForBar[k], baseKrwTotalForBar)
+                  const p = pct(baseSumsForBar[k], baseTotalForBar)
                   if (p <= 0) return null
                   return (
                     <div
                       key={k}
                       className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl`}
                       style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
-                      title={`${catObj.label}: ${won(baseKrwSumsForBar[k])} (${p.toFixed(1)}%)`}
+                      title={`${catObj.label}: ${won(baseSumsForBar[k])} (${p.toFixed(1)}%)`}
                     >
-                      {p >= 5 && (
+                      {p >= 4 && (
                         <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
                           {catObj.label}
                         </span>
@@ -485,10 +860,10 @@ export default function FinalSettlementView({
                 })}
               </div>
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                {sortedKrwCats.map((k) => {
+                {sortedAllCats.map((k) => {
                   const catObj = CATEGORIES[k]
-                  const val = baseKrwSumsForBar[k]
-                  const p = pct(val, baseKrwTotalForBar)
+                  const val = baseSumsForBar[k]
+                  const p = pct(val, baseTotalForBar)
                   return (
                     <span
                       key={k}
@@ -505,226 +880,222 @@ export default function FinalSettlementView({
                 })}
               </div>
             </div>
-          </>
-        ) : (
-          <div>
+          )}
+
+          {/* B. 일차별 최종 지출 가로 그래프 (카테고리별 지출비율처럼 밑에 금액과 퍼센트 표시) */}
+          <div className="pt-4 border-t border-slate-100">
             <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
-              <span className="font-bold text-slate-700">
-                카테고리별 지출 비율 ({isActualStarted ? '실제 지출액 기준' : '예상 지출액 기준'})
+              <span className="flex items-center gap-1 font-bold text-slate-700">
+                <CalendarDays className="h-3.5 w-3.5 text-indigo-600" />
+                일차별 최종 지출 ({isOverseas ? `현지 외화 ${currencyInfo.symbol} 기준` : isActualStarted ? '실제 지출액 기준' : '예상 지출액 기준'})
               </span>
-              <span>{sortedAllCats.length}개 카테고리</span>
+              <span>총 {dayCount}일</span>
             </div>
-            <div className="flex h-11 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
-              {sortedAllCats.map((k) => {
-                const catObj = CATEGORIES[k]
-                const p = pct(baseSumsForBar[k], baseTotalForBar)
-                if (p <= 0) return null
-                return (
-                  <div
-                    key={k}
-                    className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl`}
-                    style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
-                    title={`${catObj.label}: ${won(baseSumsForBar[k])} (${p.toFixed(1)}%)`}
-                  >
-                    {p >= 4 && (
-                      <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
-                        {catObj.label}
-                      </span>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-            <div className="mt-2.5 sm:mt-3 flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {sortedAllCats.map((k) => {
-                const catObj = CATEGORIES[k]
-                const val = baseSumsForBar[k]
-                const p = pct(val, baseTotalForBar)
-                return (
-                  <span
-                    key={k}
-                    className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
-                  >
-                    <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
-                    <span>{catObj.label}</span>
-                    <span className="font-bold tabular-nums text-slate-900">
-                      {formatShortMoney(val, 'KRW')}
-                    </span>
-                    <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
-                  </span>
-                )
-              })}
-            </div>
-          </div>
-        )}
-      </section>
 
-      {/* ======================================================== */}
-      {/* 2. 회비 · 환전 최종 잔액 정산 (등록된 경우) */}
-      {/* ======================================================== */}
-      {(isCollected || exchangeNum > 0) && (
-        <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/90 space-y-4">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <WalletCards className="h-4.5 w-4.5 text-emerald-600" />
-            <h3 className="text-sm font-extrabold text-slate-900">회비 · 환전 최종 잔액</h3>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {isCollected && collectionData && (
-              <div className="rounded-2xl bg-emerald-50/50 p-4 ring-1 ring-emerald-200/70 space-y-2">
-                <p className="text-xs font-extrabold text-emerald-900">최종 남은 회비 (환급/정산 기준)</p>
-                {isDualCollection ? (
-                  <div className="space-y-1 text-sm font-black tabular-nums">
-                    <p className={dualForeignBalance < 0 ? 'text-rose-600' : 'text-emerald-700'}>
-                      외화: {formatMoney(dualForeignBalance, tripCurrency)}{' '}
-                      <span className="text-xs font-semibold text-slate-500">
-                        (1인당 {formatMoney(Math.round(dualForeignBalance / safeHeadcount), tripCurrency)})
-                      </span>
-                    </p>
-                    <p className={dualKrwBalance < 0 ? 'text-rose-600' : 'text-teal-700'}>
-                      원화: {won(dualKrwBalance)}{' '}
-                      <span className="text-xs font-semibold text-slate-500">
-                        (1인당 {won(Math.round(dualKrwBalance / safeHeadcount))})
-                      </span>
-                    </p>
+            {isOverseas ? (
+              <div className="space-y-3">
+                {/* 외화 일차별 바 */}
+                <div>
+                  <div className="flex h-10 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
+                    {dailyBars.map((row) => {
+                      const p = pct(row.fVal, dailyForeignTotalVal)
+                      if (p <= 0) return null
+                      return (
+                        <div
+                          key={row.day}
+                          className="relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl"
+                          style={{
+                            width: `${p}%`,
+                            minWidth: p > 2 ? '14px' : '4px',
+                            backgroundColor: row.color,
+                          }}
+                          title={`${row.day}일차: ${formatMoney(row.fVal, tripCurrency)} (${p.toFixed(1)}%)`}
+                        >
+                          {p >= 5 && (
+                            <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
+                              {row.day}일차
+                            </span>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
-                ) : (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    {dailyBars.map((row) => {
+                      const p = pct(row.fVal, dailyForeignTotalVal)
+                      return (
+                        <span
+                          key={row.day}
+                          className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
+                        >
+                          <span
+                            className="h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full"
+                            style={{ backgroundColor: row.color }}
+                          />
+                          <span>{row.day}일차</span>
+                          <span className="font-bold tabular-nums text-slate-900">
+                            {formatMoney(row.fVal, tripCurrency)}
+                          </span>
+                          <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
+                        </span>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* 원화 일차별 바 (원화 지출이 있을 때) */}
+                {dailyKrwTotalVal > 0 && (
                   <div>
-                    <p
-                      className={`text-xl font-black tabular-nums ${
-                        collectedBalance < 0 ? 'text-rose-600' : 'text-emerald-700'
-                      }`}
-                    >
-                      {formatMoney(collectedBalance, collectedCurrency)}
-                    </p>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      1인당 {collectedBalance >= 0 ? '환급액' : '추가 분담액'}:{' '}
-                      <strong className="text-slate-800">
-                        {formatMoney(Math.round(Math.abs(collectedBalance) / safeHeadcount), collectedCurrency)}
-                      </strong>
-                    </p>
+                    <div className="flex h-9 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
+                      {dailyBars.map((row) => {
+                        const p = pct(row.kVal, dailyKrwTotalVal)
+                        if (p <= 0) return null
+                        return (
+                          <div
+                            key={row.day}
+                            className="relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl"
+                            style={{
+                              width: `${p}%`,
+                              minWidth: p > 2 ? '14px' : '4px',
+                              backgroundColor: row.color,
+                            }}
+                            title={`${row.day}일차 원화: ${won(row.kVal)} (${p.toFixed(1)}%)`}
+                          >
+                            {p >= 5 && (
+                              <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
+                                {row.day}일차
+                              </span>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                      {dailyBars.map((row) => {
+                        if (row.kVal <= 0) return null
+                        const p = pct(row.kVal, dailyKrwTotalVal)
+                        return (
+                          <span
+                            key={row.day}
+                            className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
+                          >
+                            <span
+                              className="h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full"
+                              style={{ backgroundColor: row.color }}
+                            />
+                            <span>{row.day}일차(₩)</span>
+                            <span className="font-bold tabular-nums text-slate-900">
+                              {formatShortMoney(row.kVal, 'KRW')}
+                            </span>
+                            <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
+                          </span>
+                        )
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
-            )}
-
-            {exchangeNum > 0 && (
-              <div className="rounded-2xl bg-amber-50/50 p-4 ring-1 ring-amber-200/70 space-y-2">
-                <p className="text-xs font-extrabold text-amber-900">최종 남은 환전 금액</p>
-                <p
-                  className={`text-xl font-black tabular-nums ${
-                    exchangeBalance < 0 ? 'text-rose-600' : 'text-amber-800'
-                  }`}
-                >
-                  {formatMoney(exchangeBalance, tripCurrency)}
-                </p>
-                <p className="text-xs text-slate-500">
-                  환전액 {formatMoney(exchangeNum, tripCurrency)} − 환전 차감 지출{' '}
-                  {formatMoney(exchangeActualTotal, tripCurrency)}
-                </p>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* ======================================================== */}
-      {/* 3. 일차별 & 카테고리별 최종 지출 리포트 */}
-      {/* ======================================================== */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* 좌측 6칸: 일차별 결산 */}
-        <section className="lg:col-span-6 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/90 space-y-3">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <CalendarDays className="h-4 w-4 text-indigo-600" />
-            <h3 className="text-sm font-extrabold text-slate-900">일차별 최종 지출</h3>
-          </div>
-
-          <div className="divide-y divide-slate-100">
-            {dailySummary.map((row) => (
-              <div key={row.day} className="flex items-center justify-between py-2.5 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="rounded-lg bg-indigo-50 px-2 py-1 font-black text-indigo-700">
-                    {row.day}일차
-                  </span>
-                  <span className="font-semibold text-slate-500">{dayLabel?.(row.day)}</span>
-                  <span className="text-[11px] text-slate-400">({row.count}건)</span>
-                </div>
-                <div className="text-right tabular-nums">
-                  {isOverseas ? (
-                    <>
-                      <p className="font-extrabold text-indigo-700">
-                        {formatMoney(row.fAct, tripCurrency)}
-                      </p>
-                      <p className="text-[11px] font-bold text-emerald-700">{won(row.kAct)}</p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="font-extrabold text-slate-900">{won(row.act)}</p>
-                      <p className="text-[11px] text-slate-400">예상 {won(row.exp)}</p>
-                    </>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* 우측 6칸: 카테고리별 결산 */}
-        <section className="lg:col-span-6 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/90 space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="text-sm font-extrabold text-slate-900">카테고리별 최종 지출</h3>
-            {skippedCount > 0 && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400">
-                <Ban className="h-3 w-3" /> 건너뜀 {skippedCount}건 제외
-              </span>
-            )}
-          </div>
-
-          {categorySummary.length === 0 ? (
-            <p className="py-10 text-center text-xs text-slate-400">지출 내역이 없습니다.</p>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {categorySummary.map(({ key, cat, count, act, exp, fAct, kAct }) => {
-                const Icon = cat.icon
-                const share = actualTotal > 0 ? Math.round((act / actualTotal) * 100) : 0
-                return (
-                  <div key={key} className="flex items-center justify-between py-2.5 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className={`grid h-7 w-7 place-items-center rounded-lg ${cat.soft}`}>
-                        <Icon className="h-3.5 w-3.5" />
-                      </span>
-                      <div>
-                        <p className="font-extrabold text-slate-800">{cat.label}</p>
-                        <p className="text-[10px] text-slate-400">
-                          {count}건{!isOverseas && actualTotal > 0 ? ` · ${share}%` : ''}
-                        </p>
+            ) : (
+              <div>
+                <div className="flex h-11 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
+                  {dailyBars.map((row) => {
+                    const p = pct(row.val, dailyTotalVal)
+                    if (p <= 0) return null
+                    return (
+                      <div
+                        key={row.day}
+                        className="relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl"
+                        style={{
+                          width: `${p}%`,
+                          minWidth: p > 2 ? '14px' : '4px',
+                          backgroundColor: row.color,
+                        }}
+                        title={`${row.day}일차 (${dayLabel?.(row.day) || ''}): ${won(row.val)} (${p.toFixed(1)}%)`}
+                      >
+                        {p >= 5 && (
+                          <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
+                            {row.day}일차
+                          </span>
+                        )}
                       </div>
-                    </div>
-                    <div className="text-right tabular-nums">
-                      {isOverseas ? (
-                        <>
-                          <p className="font-extrabold text-indigo-700">
-                            {formatMoney(fAct, tripCurrency)}
-                          </p>
-                          <p className="text-[11px] font-bold text-emerald-700">{won(kAct)}</p>
-                        </>
-                      ) : (
-                        <>
-                          <p className="font-extrabold text-slate-900">{won(act)}</p>
-                          <p className="text-[11px] text-slate-400">예상 {won(exp)}</p>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </section>
-      </div>
+                    )
+                  })}
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  {dailyBars.map((row) => {
+                    const p = pct(row.val, dailyTotalVal)
+                    return (
+                      <span
+                        key={row.day}
+                        className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
+                      >
+                        <span
+                          className="h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full"
+                          style={{ backgroundColor: row.color }}
+                        />
+                        <span>{row.day}일차</span>
+                        <span className="font-bold tabular-nums text-slate-900">
+                          {formatShortMoney(row.val, 'KRW')}
+                        </span>
+                        <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
+                      </span>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       {/* ======================================================== */}
-      {/* 4. 최종 결산 하단 통합 카드 (체크된 일정 정산 요약 + 필터 선택 + 카테고리별 지출 금액 + 상세내역) */}
+      {/* 2. 동행자들이 한눈에 이해할 수 있도록 말로 풀어쓴 최종 결산 안내 */}
+      {/* ======================================================== */}
+      <section className="rounded-3xl bg-indigo-50/60 p-5 shadow-sm ring-1 ring-indigo-200/80 sm:p-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200/60 pb-3">
+          <div className="flex items-center gap-2">
+            <span className="grid h-8 w-8 place-items-center rounded-xl bg-indigo-600 text-white shadow-xs">
+              <FileText className="h-4 w-4" />
+            </span>
+            <div>
+              <h3 className="text-sm font-black text-slate-900">여행 최종 결산 안내</h3>
+              <p className="text-[11px] font-medium text-slate-500">
+                함께 여행한 동행자들이 바로 이해할 수 있게 핵심 정산 내용을 정리했습니다.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCopyNarrative}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold shadow-xs transition active:scale-95 ${
+              copiedNarrative
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100/70'
+            }`}
+          >
+            {copiedNarrative ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            <span>{copiedNarrative ? '복사됨!' : '공유 문구 복사'}</span>
+          </button>
+        </div>
+
+        <ul className="space-y-2.5">
+          {narrativeLines.map((line, idx) => (
+            <li
+              key={idx}
+              className="flex items-start gap-2.5 rounded-2xl bg-white/90 px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 leading-relaxed ring-1 ring-indigo-100 shadow-2xs"
+            >
+              <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-indigo-100 text-[11px] font-black text-indigo-700">
+                {idx + 1}
+              </span>
+              <span>{line}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {/* ======================================================== */}
+      {/* 3. 최종 결산 하단 통합 카드 (체크된 일정 정산 요약 + 필터 선택 + 카테고리별 지출 금액 + 상세내역) */}
       {/* ======================================================== */}
       <CheckedSettlementPanel
         items={items}
