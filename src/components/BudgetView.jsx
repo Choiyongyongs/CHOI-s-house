@@ -1,37 +1,12 @@
 import { useMemo, useState } from 'react'
 import {
   Wallet,
-  Clock,
-  ReceiptText,
-  CalendarDays,
-  Check,
-  TrendingUp,
-  Calculator,
   WalletCards,
-  Filter,
-  CheckSquare,
-  Square,
   Coins,
 } from 'lucide-react'
-import { CATEGORIES, CATEGORY_KEYS, won, formatMoney, getCurrency } from '../data'
-import { CategoryBadge } from './ScheduleCard'
+import { won, formatMoney, getCurrency } from '../data'
 import SplitSettlementModal from './SplitSettlementModal'
-
-const pct = (v, t) => (t > 0 ? (v / t) * 100 : 0)
-
-// 만원/천단위 축약 포맷터
-const formatShortMoney = (n, currencyCode = 'KRW') => {
-  if (!n) return `0${currencyCode === 'KRW' ? '원' : ''}`
-  if (currencyCode === 'KRW') {
-    const man = n / 10000
-    if (Math.abs(n) >= 10000) {
-      const formatted = Number.isInteger(man) ? man : Number(man.toFixed(1))
-      return `${formatted.toLocaleString()}만원`
-    }
-    return `${n.toLocaleString()}원`
-  }
-  return formatMoney(n, currencyCode)
-}
+import CheckedSettlementPanel from './CheckedSettlementPanel'
 
 export default function BudgetView({
   items,
@@ -56,38 +31,14 @@ export default function BudgetView({
   const isOverseas = tripType === 'overseas' && tripCurrency !== 'KRW'
   const currencyInfo = getCurrency(tripCurrency)
 
-  // 모달 모드: 'settle' (실제 지출 기준 정산) | 'collection' (예상 지출 기준 회비 걷기) | null
+  // 모달 모드: 'settle' | 'collection' | null + 모달로 넘길 체크된 선택 합계
   const [splitModalMode, setSplitModalMode] = useState(null)
-  // 일차 필터: ['all'] 또는 [1], [1, 2] 등 중복 선택 배열
-  const [selectedDays, setSelectedDays] = useState(['all'])
-  // 표시 금액 필터: 'all' (전체 - 실제+예상) | 'actual' (실제 지출액) | 'expected' (예상 지출액)
-  const [amountFilter, setAmountFilter] = useState('all')
+  const [modalSelection, setModalSelection] = useState(null)
 
-  // 카테고리 다중 선택 (토글): 빈 배열([])이면 전체 선택, 특정 카테고리들이 담기면 해당 카테고리들만 중복 필터링
-  const [selectedCats, setSelectedCats] = useState([])
-
-  // 상세내역 개별 선택 상태 (아이템 ID Set) — 초기 진입 시 지출 내역이 있는 모든 일정 기본 선택
-  const [selectedItemIds, setSelectedItemIds] = useState(() => {
-    const initialIds = (items || [])
-      .filter((i) => {
-        if (i?.isSkipped) return false
-        const act =
-          i.actualExpense !== undefined && i.actualExpense !== null && i.actualExpense !== ''
-            ? Number(i.actualExpense)
-            : 0
-        const exp = Number(i.expense || 0)
-        return act > 0 || exp > 0
-      })
-      .map((i) => i.id)
-    return new Set(initialIds)
-  })
-
-  // 환전한 돈 로컬 입력 상태 관리 (부모 onUpdateTrip 동기화)
   const [localExchanged, setLocalExchanged] = useState(
     exchangedAmount !== undefined && exchangedAmount !== null ? String(exchangedAmount) : ''
   )
 
-  // 지출 추출 헬퍼 (실제 지출액 vs 예상 지출액, 건너뜀/미방문 일정은 지출 합계에서 제외)
   const getActual = (i) => {
     if (i?.isSkipped) return 0
     return i.actualExpense !== undefined && i.actualExpense !== null && i.actualExpense !== ''
@@ -98,39 +49,37 @@ export default function BudgetView({
     if (i?.isSkipped) return 0
     return Number(i.expense || 0)
   }
-
-  // 실제 지출액 입력 여부 판별
   const hasActual = (i) =>
     !i?.isSkipped &&
     i.actualExpense !== undefined &&
     i.actualExpense !== null &&
     i.actualExpense !== ''
 
-  // 건수 집계 (실제 지출액이 적힌 일정 수 / 예상 지출액이 적힌 건 / 방문하지 않은 건)
-  const actualEnteredCount = useMemo(
-    () => items.filter((i) => !i.isSkipped && hasActual(i)).length,
-    [items]
-  )
-  const expectedEnteredCount = useMemo(
-    () => items.filter((i) => !i.isSkipped && Number(i.expense || 0) > 0).length,
-    [items]
-  )
-  const skippedCount = useMemo(
-    () => items.filter((i) => Boolean(i.isSkipped)).length,
-    [items]
-  )
-
-  // 통화 판별 헬퍼 (해외 통화 vs 원화)
   const isForeignItem = (i) => Boolean(i.currency && i.currency !== 'KRW')
   const isKrwItem = (i) => !i.currency || i.currency === 'KRW'
 
-  // ========================================================
-  // 1. 전체 여행 기준 총 지출액 계산 (전체 / 외화 / 원화 분리)
-  // ========================================================
+  // 건수 집계: 예상(실제지출건/예상지출건), 방문하지 않은건, 추가된 지출(예상 0원인데 실제 지출 > 0)
+  const calcStats = (list) => {
+    const expectedCount = list.filter((i) => !i.isSkipped && Number(i.expense || 0) > 0).length
+    const plannedActualCount = list.filter(
+      (i) => !i.isSkipped && Number(i.expense || 0) > 0 && hasActual(i)
+    ).length
+    const skipped = list.filter((i) => Boolean(i.isSkipped)).length
+    const extraCount = list.filter(
+      (i) => !i.isSkipped && Number(i.expense || 0) === 0 && getActual(i) > 0
+    ).length
+    return { plannedActualCount, expectedCount, skipped, extraCount }
+  }
+
+  const allStats = useMemo(() => calcStats(items), [items])
+  const foreignItems = useMemo(() => items.filter(isForeignItem), [items])
+  const krwItems = useMemo(() => items.filter(isKrwItem), [items])
+  const foreignStats = useMemo(() => calcStats(foreignItems), [foreignItems])
+  const krwStats = useMemo(() => calcStats(krwItems), [krwItems])
+
+  // 총 지출액 계산
   const actualTotal = useMemo(() => items.reduce((s, i) => s + getActual(i), 0), [items])
   const expectedTotal = useMemo(() => items.reduce((s, i) => s + getExpected(i), 0), [items])
-
-  // 실제 지출액이 입력된 항목들만 추출 (차이 계산용)
   const itemsWithActual = useMemo(() => items.filter(hasActual), [items])
   const actualSumForDiff = useMemo(
     () => itemsWithActual.reduce((s, i) => s + Number(i.actualExpense), 0),
@@ -143,9 +92,7 @@ export default function BudgetView({
   const diffTotal = actualSumForDiff - expectedSumForDiff
   const hasActualCount = itemsWithActual.length
 
-  // [해외여행 화폐단위 분리 집계]
-  // 1) 외화 집계 (원화 제외)
-  const foreignItems = useMemo(() => items.filter(isForeignItem), [items])
+  // 해외 외화/원화 합계
   const foreignActualTotal = useMemo(
     () => foreignItems.reduce((s, i) => s + getActual(i), 0),
     [foreignItems]
@@ -154,23 +101,15 @@ export default function BudgetView({
     () => foreignItems.reduce((s, i) => s + getExpected(i), 0),
     [foreignItems]
   )
-  const foreignItemsWithActual = useMemo(
-    () => foreignItems.filter(hasActual),
-    [foreignItems]
-  )
-  const foreignActualSumForDiff = useMemo(
-    () => foreignItemsWithActual.reduce((s, i) => s + Number(i.actualExpense), 0),
+  const foreignItemsWithActual = useMemo(() => foreignItems.filter(hasActual), [foreignItems])
+  const foreignDiffTotal = useMemo(
+    () =>
+      foreignItemsWithActual.reduce((s, i) => s + Number(i.actualExpense), 0) -
+      foreignItemsWithActual.reduce((s, i) => s + (Number(i.expense) || 0), 0),
     [foreignItemsWithActual]
   )
-  const foreignExpectedSumForDiff = useMemo(
-    () => foreignItemsWithActual.reduce((s, i) => s + (Number(i.expense) || 0), 0),
-    [foreignItemsWithActual]
-  )
-  const foreignDiffTotal = foreignActualSumForDiff - foreignExpectedSumForDiff
   const foreignHasActualCount = foreignItemsWithActual.length
 
-  // 2) 원화 집계 (국내 결제 / 항공권 등)
-  const krwItems = useMemo(() => items.filter(isKrwItem), [items])
   const krwActualTotal = useMemo(
     () => krwItems.reduce((s, i) => s + getActual(i), 0),
     [krwItems]
@@ -180,22 +119,15 @@ export default function BudgetView({
     [krwItems]
   )
   const krwItemsWithActual = useMemo(() => krwItems.filter(hasActual), [krwItems])
-  const krwActualSumForDiff = useMemo(
-    () => krwItemsWithActual.reduce((s, i) => s + Number(i.actualExpense), 0),
+  const krwDiffTotal = useMemo(
+    () =>
+      krwItemsWithActual.reduce((s, i) => s + Number(i.actualExpense), 0) -
+      krwItemsWithActual.reduce((s, i) => s + (Number(i.expense) || 0), 0),
     [krwItemsWithActual]
   )
-  const krwExpectedSumForDiff = useMemo(
-    () => krwItemsWithActual.reduce((s, i) => s + (Number(i.expense) || 0), 0),
-    [krwItemsWithActual]
-  )
-  const krwDiffTotal = krwActualSumForDiff - krwExpectedSumForDiff
   const krwHasActualCount = krwItemsWithActual.length
 
-  // ========================================================
-  // [환전한 돈 대시보드 계산] (타임라인에서 '환전' 체크한 지출내역만 차감/계산)
-  // 환전액 - 환전 체크 실제 지출 = 잔액
-  // 잔액 - 환전 체크 남은 일정 예상 지출(실제 지출 미입력건) = 차이 (부족/여유)
-  // ========================================================
+  // 환전 잔액 계산 (타임라인 '환전' 체크 내역만 반영)
   const currentExchangedNum = Number(localExchanged) || 0
   const exchangeItems = useMemo(
     () => items.filter((i) => !i.isSkipped && i.deductFrom === 'exchange'),
@@ -222,28 +154,17 @@ export default function BudgetView({
     onUpdateTrip?.({ exchangedAmount: val })
   }
 
-  // ========================================================
-  // [요청사항] 회비 잔액 대시보드 계산 (타임라인에서 '회비' 체크한 지출내역만 차감/계산)
-  // 국내: 단일 원화 회비 잔액 (회비 체크 내역만 반영)
-  // 해외: 현지 외화 회비 잔액 & 국내/사전 원화 회비 잔액 (회비 체크 내역만 반영)
-  // ========================================================
+  // 회비 잔액 계산 (타임라인 '회비' 체크 내역만 반영)
   const feeItems = useMemo(
     () => items.filter((i) => !i.isSkipped && i.deductFrom === 'fee'),
     [items]
   )
-  const feeActualTotal = useMemo(
-    () => feeItems.reduce((s, i) => s + getActual(i), 0),
-    [feeItems]
-  )
+  const feeActualTotal = useMemo(() => feeItems.reduce((s, i) => s + getActual(i), 0), [feeItems])
   const feeExpectedTotal = useMemo(
     () => feeItems.reduce((s, i) => s + getExpected(i), 0),
     [feeItems]
   )
-
-  const feeForeignItems = useMemo(
-    () => feeItems.filter(isForeignItem),
-    [feeItems]
-  )
+  const feeForeignItems = useMemo(() => feeItems.filter(isForeignItem), [feeItems])
   const feeForeignActualTotal = useMemo(
     () => feeForeignItems.reduce((s, i) => s + getActual(i), 0),
     [feeForeignItems]
@@ -261,10 +182,7 @@ export default function BudgetView({
     [upcomingFeeForeignItems]
   )
 
-  const feeKrwItems = useMemo(
-    () => feeItems.filter(isKrwItem),
-    [feeItems]
-  )
+  const feeKrwItems = useMemo(() => feeItems.filter(isKrwItem), [feeItems])
   const feeKrwActualTotal = useMemo(
     () => feeKrwItems.reduce((s, i) => s + getActual(i), 0),
     [feeKrwItems]
@@ -290,438 +208,70 @@ export default function BudgetView({
         collectionData.foreignCollected !== undefined ||
         collectionData.krwCollected !== undefined)
   )
-
   const dualForeignCollected = Number(collectionData?.foreignCollected) || 0
   const dualKrwCollected = Number(collectionData?.krwCollected) || 0
-
   const dualForeignBalance = dualForeignCollected - feeForeignActualTotal
   const dualForeignDiff = dualForeignBalance - upcomingFeeForeignExpected
-
   const dualKrwBalance = dualKrwCollected - feeKrwActualTotal
   const dualKrwDiff = dualKrwBalance - upcomingFeeKrwExpected
 
-  // 단일 통화 (국내여행 또는 해외 단일 회비 fallback — 회비 체크 내역만 차감)
   const collectedTotalAmount = Number(collectionData?.totalCollected) || 0
   const collectedCurrency = collectionData?.currency || (isOverseas ? tripCurrency : 'KRW')
   const isCollectedForeign = Boolean(isOverseas && collectedCurrency !== 'KRW')
-
   const collectedActualSpent = useMemo(() => {
     if (!collectionData) return 0
-    if (isOverseas) {
-      return isCollectedForeign ? feeForeignActualTotal : feeKrwActualTotal
-    }
+    if (isOverseas) return isCollectedForeign ? feeForeignActualTotal : feeKrwActualTotal
     return feeActualTotal
   }, [collectionData, isOverseas, isCollectedForeign, feeForeignActualTotal, feeKrwActualTotal, feeActualTotal])
-
   const collectedBalance = collectedTotalAmount - collectedActualSpent
-
   const upcomingCollectedItems = useMemo(() => {
     if (!collectionData) return []
-    const targetSet = isOverseas
-      ? isCollectedForeign
-        ? feeForeignItems
-        : feeKrwItems
-      : feeItems
+    const targetSet = isOverseas ? (isCollectedForeign ? feeForeignItems : feeKrwItems) : feeItems
     return targetSet.filter((i) => !hasActual(i))
   }, [collectionData, isOverseas, isCollectedForeign, feeForeignItems, feeKrwItems, feeItems])
-
-  const upcomingCollectedExpected = useMemo(() => {
-    return upcomingCollectedItems.reduce((s, i) => s + getExpected(i), 0)
-  }, [upcomingCollectedItems])
-
+  const upcomingCollectedExpected = useMemo(
+    () => upcomingCollectedItems.reduce((s, i) => s + getExpected(i), 0),
+    [upcomingCollectedItems]
+  )
   const collectedRemainingDiff = collectedBalance - upcomingCollectedExpected
 
-  // ========================================================
-  // 일차 필터 및 아이템 필터링
-  // ========================================================
-  const filterByAmountMode = (list, mode = amountFilter) => {
-    return list.filter((i) => {
-      const act = getActual(i)
-      const exp = getExpected(i)
-      if (mode === 'actual') return act > 0
-      if (mode === 'expected') return exp > 0
-      return act > 0 || exp > 0
-    })
-  }
-
-  const handleToggleDay = (dayNum) => {
-    let nextDays
-    if (dayNum === 'all') {
-      nextDays = ['all']
-    } else {
-      const next = selectedDays.filter((d) => d !== 'all')
-      const exists = next.includes(dayNum)
-      let updated
-      if (exists) {
-        updated = next.filter((d) => d !== dayNum)
-      } else {
-        updated = [...next, dayNum].sort((a, b) => a - b)
-      }
-      nextDays = updated.length === 0 ? ['all'] : updated
-    }
-    setSelectedDays(nextDays)
-
-    // 일차 변경 시 해당 일차(+현재 선택된 카테고리)의 지출 내역을 자동으로 모두 선택
-    const nextDayItems = nextDays.includes('all')
-      ? items
-      : items.filter((i) => nextDays.includes(i.day))
-    const nextVisible = filterByAmountMode(nextDayItems, amountFilter).filter((i) =>
-      selectedCats.length === 0 ? true : selectedCats.includes(i.category)
-    )
-    setSelectedItemIds(new Set(nextVisible.map((i) => i.id)))
-  }
-
-  const handleAmountFilterChange = (nextMode) => {
-    setAmountFilter(nextMode)
-    const nextVisible = filterByAmountMode(dayFilteredItems, nextMode).filter((i) =>
-      selectedCats.length === 0 ? true : selectedCats.includes(i.category)
-    )
-    setSelectedItemIds(new Set(nextVisible.map((i) => i.id)))
-  }
-
-  const dayFilteredItems = useMemo(() => {
-    if (selectedDays.includes('all')) {
-      return items
-    }
-    return items.filter((i) => selectedDays.includes(i.day))
-  }, [items, selectedDays])
-
-  const dayFilteredActualTotal = useMemo(
-    () => dayFilteredItems.reduce((s, i) => s + getActual(i), 0),
-    [dayFilteredItems]
-  )
-  const dayFilteredExpectedTotal = useMemo(
-    () => dayFilteredItems.reduce((s, i) => s + getExpected(i), 0),
-    [dayFilteredItems]
-  )
-
-  // 해외여행용: 선택된 일차 기준 외화 / 원화 총계 (ALL 카드용)
-  const dayFilteredForeignActualTotal = useMemo(
-    () => dayFilteredItems.filter(isForeignItem).reduce((s, i) => s + getActual(i), 0),
-    [dayFilteredItems]
-  )
-  const dayFilteredForeignExpectedTotal = useMemo(
-    () => dayFilteredItems.filter(isForeignItem).reduce((s, i) => s + getExpected(i), 0),
-    [dayFilteredItems]
-  )
-  const dayFilteredKrwActualTotal = useMemo(
-    () => dayFilteredItems.filter(isKrwItem).reduce((s, i) => s + getActual(i), 0),
-    [dayFilteredItems]
-  )
-  const dayFilteredKrwExpectedTotal = useMemo(
-    () => dayFilteredItems.filter(isKrwItem).reduce((s, i) => s + getExpected(i), 0),
-    [dayFilteredItems]
-  )
-
-  // 선택된 일차 기준 카테고리별 합계 및 건수 (전체)
-  const catSumsForSelectedDays = useMemo(() => {
-    const m = Object.fromEntries(
-      CATEGORY_KEYS.map((k) => [
-        k,
-        { actualSum: 0, expectedSum: 0, actualCount: 0, expectedCount: 0 },
-      ])
-    )
-    dayFilteredItems.forEach((i) => {
-      const act = getActual(i)
-      const exp = getExpected(i)
-      if (m[i.category]) {
-        m[i.category].actualSum += act
-        m[i.category].expectedSum += exp
-        if (act > 0) m[i.category].actualCount += 1
-        if (exp > 0) m[i.category].expectedCount += 1
-      }
-    })
-    return m
-  }, [dayFilteredItems])
-
-  // [해외여행용] 카테고리별 외화/원화 각각 합계 (카테고리 카드 내부 분할 표시용)
-  const catSumsForeignForSelectedDays = useMemo(() => {
-    const m = Object.fromEntries(
-      CATEGORY_KEYS.map((k) => [
-        k,
-        { actualSum: 0, expectedSum: 0, count: 0 },
-      ])
-    )
-    dayFilteredItems.filter(isForeignItem).forEach((i) => {
-      const act = getActual(i)
-      const exp = getExpected(i)
-      if (m[i.category]) {
-        m[i.category].actualSum += act
-        m[i.category].expectedSum += exp
-        if (act > 0 || exp > 0) m[i.category].count += 1
-      }
-    })
-    return m
-  }, [dayFilteredItems])
-
-  const catSumsKrwForSelectedDays = useMemo(() => {
-    const m = Object.fromEntries(
-      CATEGORY_KEYS.map((k) => [
-        k,
-        { actualSum: 0, expectedSum: 0, count: 0 },
-      ])
-    )
-    dayFilteredItems.filter(isKrwItem).forEach((i) => {
-      const act = getActual(i)
-      const exp = getExpected(i)
-      if (m[i.category]) {
-        m[i.category].actualSum += act
-        m[i.category].expectedSum += exp
-        if (act > 0 || exp > 0) m[i.category].count += 1
-      }
-    })
-    return m
-  }, [dayFilteredItems])
-
-  // 카테고리 다중 토글 핸들러 (카테고리 클릭 시 해당 카테고리의 전체 내역이 상세내역에서 자동 모두 선택됨)
-  const handleToggleCategory = (catKey) => {
-    const amountFilteredDayList = filterByAmountMode(dayFilteredItems, amountFilter)
-
-    if (catKey === 'all') {
-      setSelectedCats([]) // 전체 선택으로 리셋
-      setSelectedItemIds(new Set(amountFilteredDayList.map((i) => i.id)))
-      return
-    }
-
-    const isAlreadySelected = selectedCats.includes(catKey)
-    const nextCats = isAlreadySelected
-      ? selectedCats.filter((k) => k !== catKey)
-      : [...selectedCats, catKey]
-
-    setSelectedCats(nextCats)
-
-    if (!isAlreadySelected) {
-      // 카테고리를 새로 클릭해 선택한 경우: 해당 카테고리의 전체 내역을 자동으로 모두 선택
-      const catIds = amountFilteredDayList
-        .filter((i) => i.category === catKey)
-        .map((i) => i.id)
-      setSelectedItemIds((prev) => {
-        // 기존에 '전체(selectedCats.length === 0)' 상태였다면 방금 클릭한 카테고리 내역만 선택
-        const base = selectedCats.length === 0 ? new Set() : new Set(prev)
-        catIds.forEach((id) => base.add(id))
-        return base
-      })
-    } else {
-      // 이미 선택된 카테고리를 다시 클릭해 해제한 경우:
-      if (nextCats.length === 0) {
-        // 모든 카테고리 필터가 해제되어 '전체'로 돌아가면 전체 내역 자동 선택
-        setSelectedItemIds(new Set(amountFilteredDayList.map((i) => i.id)))
-      } else {
-        const catIds = amountFilteredDayList
-          .filter((i) => i.category === catKey)
-          .map((i) => i.id)
-        setSelectedItemIds((prev) => {
-          const next = new Set(prev)
-          catIds.forEach((id) => next.delete(id))
-          return next
-        })
-      }
-    }
-  }
-
-  // 최종 표시되는 상세 내역 목록 (일차 필터 + 카테고리 다중 필터 + 금액 필터)
-  const finalExpenses = useMemo(() => {
-    return dayFilteredItems
-      .filter((i) => {
-        const act = getActual(i)
-        const exp = getExpected(i)
-        if (amountFilter === 'actual') return act > 0
-        if (amountFilter === 'expected') return exp > 0
-        return act > 0 || exp > 0
-      })
-      .filter((i) => {
-        if (selectedCats.length === 0) return true
-        return selectedCats.includes(i.category)
-      })
-      .sort((a, b) => a.day - b.day || a.time.localeCompare(b.time))
-  }, [dayFilteredItems, selectedCats, amountFilter])
-
-  // 상세내역 개별 선택 로직
-  const handleToggleItemCheck = (id) => {
-    setSelectedItemIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) {
-        next.delete(id)
-      } else {
-        next.add(id)
-      }
-      return next
-    })
-  }
-
-  // 모두 선택 버튼 핸들러
-  const handleSelectAllVisible = () => {
-    if (finalExpenses.length === 0) return
-    const allVisibleIds = finalExpenses.map((i) => i.id)
-    setSelectedItemIds((prev) => {
-      const next = new Set(prev)
-      allVisibleIds.forEach((id) => next.add(id))
-      return next
-    })
-  }
-
-  // 모두 해제 버튼 핸들러
-  const handleClearAllVisible = () => {
-    if (finalExpenses.length === 0) {
-      setSelectedItemIds(new Set())
-      return
-    }
-    const allVisibleIds = finalExpenses.map((i) => i.id)
-    setSelectedItemIds((prev) => {
-      const next = new Set(prev)
-      allVisibleIds.forEach((id) => next.delete(id))
-      return next
-    })
-  }
-
-  // [요청사항] 전체 지출 상세내역(finalExpenses)에서 선택(체크)된 일정 금액만 전체 일정 기준 정산 요약에 반영
-  const targetItemsForSettlement = useMemo(() => {
-    return finalExpenses.filter((i) => selectedItemIds.has(i.id))
-  }, [finalExpenses, selectedItemIds])
-
-  const hasUserSelection = targetItemsForSettlement.length > 0
-
-  const targetActualTotal = useMemo(
-    () => targetItemsForSettlement.reduce((s, i) => s + getActual(i), 0),
-    [targetItemsForSettlement]
-  )
-  const targetExpectedTotal = useMemo(
-    () => targetItemsForSettlement.reduce((s, i) => s + getExpected(i), 0),
-    [targetItemsForSettlement]
-  )
-
-  // [해외여행 정산 요약용] 선택된 일정 기준 외화 / 원화 분리 합계
-  const targetForeignActual = useMemo(
-    () => targetItemsForSettlement.filter(isForeignItem).reduce((s, i) => s + getActual(i), 0),
-    [targetItemsForSettlement]
-  )
-  const targetForeignExpected = useMemo(
-    () => targetItemsForSettlement.filter(isForeignItem).reduce((s, i) => s + getExpected(i), 0),
-    [targetItemsForSettlement]
-  )
-  const targetKrwActual = useMemo(
-    () => targetItemsForSettlement.filter(isKrwItem).reduce((s, i) => s + getActual(i), 0),
-    [targetItemsForSettlement]
-  )
-  const targetKrwExpected = useMemo(
-    () => targetItemsForSettlement.filter(isKrwItem).reduce((s, i) => s + getExpected(i), 0),
-    [targetItemsForSettlement]
-  )
-
-  // ========================================================
-  // 프로그레스 바 데이터 (국내: 단일 / 해외: 현지외화 바 + 원화 바 2개)
-  // ========================================================
-  const isActualStarted = actualTotal > 0
-  const allCategoryActualSums = useMemo(() => {
-    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
-    items.forEach((i) => {
-      const act = getActual(i)
-      if (act > 0 && m[i.category] !== undefined) m[i.category] += act
-    })
-    return m
-  }, [items])
-
-  const allCategoryExpectedSums = useMemo(() => {
-    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
-    items.forEach((i) => {
-      const exp = getExpected(i)
-      if (exp > 0 && m[i.category] !== undefined) m[i.category] += exp
-    })
-    return m
-  }, [items])
-
-  const baseTotalForBar = isActualStarted ? actualTotal : expectedTotal
-  const baseSumsForBar = isActualStarted ? allCategoryActualSums : allCategoryExpectedSums
-  const sortedAllCats = useMemo(
-    () =>
-      CATEGORY_KEYS.filter((k) => baseSumsForBar[k] > 0).sort(
-        (a, b) => baseSumsForBar[b] - baseSumsForBar[a]
-      ),
-    [baseSumsForBar]
-  )
-
-  // 해외여행 외화 바 전용 데이터
-  const isForeignActualStarted = foreignActualTotal > 0
-  const foreignCategoryActualSums = useMemo(() => {
-    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
-    foreignItems.forEach((i) => {
-      const act = getActual(i)
-      if (act > 0 && m[i.category] !== undefined) m[i.category] += act
-    })
-    return m
-  }, [foreignItems])
-
-  const foreignCategoryExpectedSums = useMemo(() => {
-    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
-    foreignItems.forEach((i) => {
-      const exp = getExpected(i)
-      if (exp > 0 && m[i.category] !== undefined) m[i.category] += exp
-    })
-    return m
-  }, [foreignItems])
-
-  const baseForeignTotalForBar = isForeignActualStarted ? foreignActualTotal : foreignExpectedTotal
-  const baseForeignSumsForBar = isForeignActualStarted
-    ? foreignCategoryActualSums
-    : foreignCategoryExpectedSums
-  const sortedForeignCats = useMemo(
-    () =>
-      CATEGORY_KEYS.filter((k) => baseForeignSumsForBar[k] > 0).sort(
-        (a, b) => baseForeignSumsForBar[b] - baseForeignSumsForBar[a]
-      ),
-    [baseForeignSumsForBar]
-  )
-
-  // 해외여행 원화 바 전용 데이터
-  const isKrwActualStarted = krwActualTotal > 0
-  const krwCategoryActualSums = useMemo(() => {
-    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
-    krwItems.forEach((i) => {
-      const act = getActual(i)
-      if (act > 0 && m[i.category] !== undefined) m[i.category] += act
-    })
-    return m
-  }, [krwItems])
-
-  const krwCategoryExpectedSums = useMemo(() => {
-    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
-    krwItems.forEach((i) => {
-      const exp = getExpected(i)
-      if (exp > 0 && m[i.category] !== undefined) m[i.category] += exp
-    })
-    return m
-  }, [krwItems])
-
-  const baseKrwTotalForBar = isKrwActualStarted ? krwActualTotal : krwExpectedTotal
-  const baseKrwSumsForBar = isKrwActualStarted ? krwCategoryActualSums : krwCategoryExpectedSums
-  const sortedKrwCats = useMemo(
-    () =>
-      CATEGORY_KEYS.filter((k) => baseKrwSumsForBar[k] > 0).sort(
-        (a, b) => baseKrwSumsForBar[b] - baseKrwSumsForBar[a]
-      ),
-    [baseKrwSumsForBar]
+  const renderStatsBadge = (stats, tone = 'slate') => (
+    <span
+      className={`inline-flex flex-wrap items-center gap-2 rounded-full px-3 py-1 text-[11px] font-semibold ring-1 ${
+        tone === 'indigo'
+          ? 'bg-indigo-50 text-indigo-800 ring-indigo-200'
+          : 'bg-slate-100 text-slate-700 ring-slate-200'
+      }`}
+    >
+      <span>
+        예상:{' '}
+        <strong className="font-extrabold text-indigo-600">{stats.plannedActualCount}</strong>/
+        <strong className="font-extrabold text-amber-600">{stats.expectedCount}</strong>
+      </span>
+      <span>
+        방문하지 않은건 <strong className="font-extrabold text-rose-600">{stats.skipped}건</strong>
+      </span>
+      <span>
+        추가된 지출 <strong className="font-extrabold text-emerald-600">{stats.extraCount}건</strong>
+      </span>
+    </span>
   )
 
   return (
     <div className="space-y-5">
       {/* ======================================================== */}
-      {/* 1. 상단 실시간 지출 요약 */}
-      {/* 국내: 단일 실시간 지출 요약 | 해외: [선택 외화 요약] + [원화 요약] 분리 계산 */}
+      {/* 1. 상단 실시간 지출 */}
       {/* ======================================================== */}
       {isOverseas ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {/* A. 해외 현지 외화 실시간 지출 요약 카드 */}
+          {/* A. 현지 외화 실시간 지출 */}
           <section className="relative overflow-hidden rounded-3xl bg-white p-5 text-slate-900 shadow-sm ring-1 ring-slate-200/90 sm:p-6 flex flex-col justify-between">
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-600">
-                  <Coins className="h-4 w-4 text-indigo-600" /> 실시간 지출 요약 · 현지 외화 ({currencyInfo.name} {currencyInfo.symbol})
+                  <Coins className="h-4 w-4 text-indigo-600" /> 실시간 지출 · 현지 외화 ({currencyInfo.name} {currencyInfo.symbol})
                 </p>
-                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-700 ring-1 ring-indigo-200">
-                  실제 지출 {foreignItems.filter((i) => !i.isSkipped && hasActual(i)).length}건 / 예상 지출{' '}
-                  {foreignItems.filter((i) => !i.isSkipped && Number(i.expense || 0) > 0).length}건 / 방문하지 않은 건{' '}
-                  {foreignItems.filter((i) => Boolean(i.isSkipped)).length}건
-                </span>
+                {renderStatsBadge(foreignStats, 'indigo')}
               </div>
 
               <div className="mt-2 flex flex-wrap items-baseline gap-3">
@@ -769,18 +319,14 @@ export default function BudgetView({
             </div>
           </section>
 
-          {/* B. 국내 사전 결제 등 원화(KRW) 실시간 지출 요약 카드 */}
+          {/* B. 원화 실시간 지출 */}
           <section className="relative overflow-hidden rounded-3xl bg-white p-5 text-slate-900 shadow-sm ring-1 ring-slate-200/90 sm:p-6 flex flex-col justify-between">
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
-                  <Wallet className="h-4 w-4 text-slate-600" /> 실시간 지출 요약 · 원화 (KRW ₩)
+                  <Wallet className="h-4 w-4 text-slate-600" /> 실시간 지출 · 원화 (KRW ₩)
                 </p>
-                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-600 ring-1 ring-slate-200">
-                  실제 지출 {krwItems.filter((i) => !i.isSkipped && hasActual(i)).length}건 / 예상 지출{' '}
-                  {krwItems.filter((i) => !i.isSkipped && Number(i.expense || 0) > 0).length}건 / 방문하지 않은 건{' '}
-                  {krwItems.filter((i) => Boolean(i.isSkipped)).length}건
-                </span>
+                {renderStatsBadge(krwStats)}
               </div>
 
               <div className="mt-2 flex flex-wrap items-baseline gap-3">
@@ -827,12 +373,12 @@ export default function BudgetView({
           </section>
         </div>
       ) : (
-        /* 국내여행: 단일 실시간 지출 요약 카드 */
+        /* 국내여행: 단일 실시간 지출 카드 */
         <section className="relative overflow-hidden rounded-3xl bg-white p-5 text-slate-900 shadow-sm ring-1 ring-slate-200/90 sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-600">
-                <Wallet className="h-4 w-4 text-indigo-600" /> 실시간 지출 요약 (실제 지출 기준)
+                <Wallet className="h-4 w-4 text-indigo-600" /> 실시간 지출
               </p>
               <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
                 <p className="text-3xl font-black tracking-tight text-slate-900 sm:text-4xl tabular-nums">
@@ -876,274 +422,13 @@ export default function BudgetView({
               </div>
             </div>
 
-            <div className="text-right">
-              <span className="inline-flex flex-wrap items-center gap-1.5 rounded-full bg-slate-100 px-3.5 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200">
-                <span>
-                  실제 지출 <strong className="font-extrabold text-indigo-600">{actualEnteredCount}건</strong>
-                </span>
-                <span className="text-slate-300">/</span>
-                <span>
-                  예상 지출 <strong className="font-extrabold text-amber-600">{expectedEnteredCount}건</strong>
-                </span>
-                <span className="text-slate-300">/</span>
-                <span>
-                  방문하지 않은 건 <strong className="font-extrabold text-rose-600">{skippedCount}건</strong>
-                </span>
-              </span>
-            </div>
+            <div className="text-right">{renderStatsBadge(allStats)}</div>
           </div>
         </section>
       )}
 
       {/* ======================================================== */}
-      {/* 2. 카테고리별 지출 비율 바 & 범례 */}
-      {/* 국내: 단일 바 | 해외: 현지 외화 바 + 원화 바 각각 분리 표시 */}
-      {/* (카테고리 바로 밑에 있던 인당금액, 회비걷기, 정산하기는 삭제 완료) */}
-      {/* ======================================================== */}
-      <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/90 sm:p-6 space-y-5">
-        {isOverseas ? (
-          <>
-            {/* A. 현지 외화 카테고리별 지출 비율 바 */}
-            <div>
-              <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
-                <span className="flex items-center gap-1 font-bold text-indigo-700">
-                  <Coins className="h-3.5 w-3.5" />
-                  현지 외화 ({currencyInfo.symbol}) 지출 비율 ({isForeignActualStarted ? '실제 외화 기준' : '예상 외화 기준'})
-                </span>
-                <span>{sortedForeignCats.length}개 카테고리</span>
-              </div>
-
-              <div
-                className="flex h-10 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner"
-                title="현지 외화 카테고리별 지출 비율"
-              >
-                {sortedForeignCats.map((k) => {
-                  const catObj = CATEGORIES[k]
-                  const p = pct(baseForeignSumsForBar[k], baseForeignTotalForBar)
-                  if (p <= 0) return null
-                  const isSelected = selectedCats.includes(k)
-
-                  return (
-                    <div
-                      key={k}
-                      className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl group cursor-pointer hover:brightness-110 ${
-                        selectedCats.length > 0 && !isSelected ? 'opacity-40 saturate-50' : ''
-                      }`}
-                      style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
-                      onClick={() => handleToggleCategory(k)}
-                      title={`${catObj.label}: 실제 ${formatMoney(
-                        foreignCategoryActualSums[k],
-                        tripCurrency
-                      )} (예상 ${formatMoney(foreignCategoryExpectedSums[k], tripCurrency)}) · ${p.toFixed(1)}%`}
-                    >
-                      {p >= 5 && (
-                        <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
-                          {catObj.label}
-                        </span>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-
-              {/* 외화 범례 칩 (모바일 2~3줄 콤팩트 그리드/플렉스) */}
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                {sortedForeignCats.map((k) => {
-                  const catObj = CATEGORIES[k]
-                  const val = isForeignActualStarted
-                    ? foreignCategoryActualSums[k]
-                    : foreignCategoryExpectedSums[k]
-                  const p = pct(val, baseForeignTotalForBar)
-                  const isSelected = selectedCats.includes(k)
-
-                  return (
-                    <button
-                      key={k}
-                      onClick={() => handleToggleCategory(k)}
-                      className={`flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold transition active:scale-95 ${
-                        isSelected
-                          ? 'bg-indigo-600 text-white shadow-sm ring-1 ring-indigo-600'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200 ring-1 ring-slate-200/60'
-                      }`}
-                    >
-                      <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
-                      <span>{catObj.label}</span>
-                      <span
-                        className={`font-bold tabular-nums ${
-                          isSelected ? 'text-amber-200' : 'text-slate-900'
-                        }`}
-                      >
-                        {formatMoney(val, tripCurrency)}
-                      </span>
-                      <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
-                      {isSelected && <Check className="h-2.5 w-2.5 sm:h-3 sm:w-3 stroke-[3]" />}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* B. 원화(KRW) 카테고리별 지출 비율 바 */}
-            <div className="pt-3 border-t border-slate-100">
-              <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
-                <span className="flex items-center gap-1 font-bold text-slate-700">
-                  <Wallet className="h-3.5 w-3.5 text-slate-600" />
-                  원화 (₩) 지출 비율 ({isKrwActualStarted ? '실제 원화 기준' : '예상 원화 기준'})
-                </span>
-                <span>{sortedKrwCats.length}개 카테고리</span>
-              </div>
-
-              <div
-                className="flex h-10 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner"
-                title="원화 카테고리별 지출 비율"
-              >
-                {sortedKrwCats.map((k) => {
-                  const catObj = CATEGORIES[k]
-                  const p = pct(baseKrwSumsForBar[k], baseKrwTotalForBar)
-                  if (p <= 0) return null
-                  const isSelected = selectedCats.includes(k)
-
-                  return (
-                    <div
-                      key={k}
-                      className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl group cursor-pointer hover:brightness-110 ${
-                        selectedCats.length > 0 && !isSelected ? 'opacity-40 saturate-50' : ''
-                      }`}
-                      style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
-                      onClick={() => handleToggleCategory(k)}
-                      title={`${catObj.label}: 실제 ${won(krwCategoryActualSums[k])} (예상 ${won(
-                        krwCategoryExpectedSums[k]
-                      )}) · ${p.toFixed(1)}%`}
-                    >
-                      {p >= 5 && (
-                        <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
-                          {catObj.label}
-                        </span>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-
-              {/* 원화 범례 칩 (모바일 2~3줄 콤팩트 그리드/플렉스) */}
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                {sortedKrwCats.map((k) => {
-                  const catObj = CATEGORIES[k]
-                  const val = isKrwActualStarted
-                    ? krwCategoryActualSums[k]
-                    : krwCategoryExpectedSums[k]
-                  const p = pct(val, baseKrwTotalForBar)
-                  const isSelected = selectedCats.includes(k)
-
-                  return (
-                    <button
-                      key={k}
-                      onClick={() => handleToggleCategory(k)}
-                      className={`flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold transition active:scale-95 ${
-                        isSelected
-                          ? 'bg-slate-900 text-white shadow-sm ring-1 ring-slate-900'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200 ring-1 ring-slate-200/60'
-                      }`}
-                    >
-                      <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
-                      <span>{catObj.label}</span>
-                      <span
-                        className={`font-bold tabular-nums ${
-                          isSelected ? 'text-amber-200' : 'text-slate-900'
-                        }`}
-                      >
-                        {formatShortMoney(val, 'KRW')}
-                      </span>
-                      <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
-                      {isSelected && <Check className="h-2.5 w-2.5 sm:h-3 sm:w-3 stroke-[3]" />}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          </>
-        ) : (
-          /* 국내여행: 단일 지출 비율 바 */
-          <div>
-            <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
-              <span className="flex items-center gap-1">
-                카테고리별 지출 비율 ({isActualStarted ? '실제 지출액 기준' : '예상 지출액 기준'})
-              </span>
-              <span>{sortedAllCats.length}개 카테고리</span>
-            </div>
-
-            <div
-              className="flex h-11 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner"
-              title="카테고리별 지출 비율"
-            >
-              {sortedAllCats.map((k) => {
-                const catObj = CATEGORIES[k]
-                const p = pct(baseSumsForBar[k], baseTotalForBar)
-                if (p <= 0) return null
-
-                const isSelected = selectedCats.includes(k)
-
-                return (
-                  <div
-                    key={k}
-                    className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl group cursor-pointer hover:brightness-110 ${
-                      selectedCats.length > 0 && !isSelected ? 'opacity-40 saturate-50' : ''
-                    }`}
-                    style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
-                    onClick={() => handleToggleCategory(k)}
-                    title={`${catObj.label}: 실제 ${won(allCategoryActualSums[k])} (예상 ${won(
-                      allCategoryExpectedSums[k]
-                    )}) · ${p.toFixed(1)}%`}
-                  >
-                    {p >= 4 && (
-                      <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
-                        {catObj.label}
-                      </span>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-
-            {/* 범례 태그들 (모바일 2~3줄 콤팩트 그리드/플렉스) */}
-            <div className="mt-2.5 sm:mt-3 flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {sortedAllCats.map((k) => {
-                const catObj = CATEGORIES[k]
-                const val = isActualStarted ? allCategoryActualSums[k] : allCategoryExpectedSums[k]
-                const p = pct(val, baseTotalForBar)
-                const isSelected = selectedCats.includes(k)
-
-                return (
-                  <button
-                    key={k}
-                    onClick={() => handleToggleCategory(k)}
-                    className={`flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold transition active:scale-95 ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white shadow-sm ring-1 ring-indigo-600'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 ring-1 ring-slate-200/60'
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
-                    <span>{catObj.label}</span>
-                    <span
-                      className={`font-bold tabular-nums ${
-                        isSelected ? 'text-amber-200' : 'text-slate-900'
-                      }`}
-                    >
-                      {formatShortMoney(allCategoryActualSums[k] || allCategoryExpectedSums[k])}
-                    </span>
-                    <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
-                    {isSelected && <Check className="h-2.5 w-2.5 sm:h-3 sm:w-3 stroke-[3]" />}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* ======================================================== */}
-      {/* 3. [요청사항 3] 환전 잔액 & 우측 상단 환전한돈 입력칸 (타임라인에서 '환전' 체크한 내역만 반영) */}
+      {/* 2. 환전 잔액 (타임라인 '환전' 체크 내역만 반영) */}
       {/* ======================================================== */}
       {(isOverseas || currentExchangedNum > 0 || exchangeItems.length > 0) && (
         <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5">
@@ -1167,7 +452,6 @@ export default function BudgetView({
               </div>
             </div>
 
-            {/* 이름 있는 줄 오른쪽 끝에 환전한 돈 입력칸 */}
             <div className="flex items-center gap-2 rounded-2xl bg-slate-50 px-3 py-1.5 ring-1 ring-slate-200 shadow-inner">
               <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
                 환전한 돈 ({currencyInfo.symbol}):
@@ -1186,27 +470,14 @@ export default function BudgetView({
                 className={`w-28 text-sm font-black text-slate-900 outline-none bg-transparent tabular-nums placeholder:text-slate-300 text-right ${
                   readOnly ? 'cursor-default' : ''
                 }`}
-                title={
-                  readOnly
-                    ? '환전한 금액 (읽기 전용)'
-                    : '얼마 환전해갔는지 입력하시면 잔액과 향후 필요 금액이 자동 계산됩니다'
-                }
               />
             </div>
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {/* 1) 환전 잔액: 환전한돈 - 환전 체크 실제 지출 */}
             <div className="rounded-2xl bg-slate-50/80 p-3.5 ring-1 ring-slate-200/70">
-              <p className="text-[11px] font-semibold text-slate-500">
-                현재 환전 잔액
-                <span className="ml-1 text-[10px] text-slate-400">(환전액 - 환전 체크 실제지출)</span>
-              </p>
-              <p
-                className={`mt-1 text-xl font-black tabular-nums ${
-                  foreignBalance < 0 ? 'text-rose-600' : 'text-slate-900'
-                }`}
-              >
+              <p className="text-[11px] font-semibold text-slate-500">잔액</p>
+              <p className={`mt-1 text-xl font-black tabular-nums ${foreignBalance < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
                 {formatMoney(foreignBalance, tripCurrency)}
               </p>
               <p className="mt-0.5 text-[10px] text-slate-400">
@@ -1214,21 +485,16 @@ export default function BudgetView({
               </p>
             </div>
 
-            {/* 2) 남은일정 환전 예상지출금액 (환전 체크된 실제 미입력건) */}
             <div className="rounded-2xl bg-slate-50/80 p-3.5 ring-1 ring-slate-200/70">
               <p className="text-[11px] font-semibold text-slate-500">
-                남은일정 환전 예상지출금액
+                남은 지출금액(예상)
                 <span className="ml-1 text-[10px] text-slate-400">({upcomingExchangeItems.length}건 미입력)</span>
               </p>
               <p className="mt-1 text-xl font-black text-amber-600 tabular-nums">
                 {formatMoney(upcomingExchangeExpected, tripCurrency)}
               </p>
-              <p className="mt-0.5 text-[10px] text-slate-400">
-                환전 체크된 일정 중 앞으로 지출 예정 금액
-              </p>
             </div>
 
-            {/* 3) 잔액과 남은일정 예상액의 차이 (부족 vs 여유) */}
             <div
               className={`rounded-2xl p-3.5 ring-1 ${
                 foreignRemainingDiff < 0
@@ -1237,12 +503,10 @@ export default function BudgetView({
               }`}
             >
               <p className="text-[11px] font-bold text-slate-600 flex items-center justify-between">
-                <span>차이 분석 (잔액 - 남은예상)</span>
+                <span>차이</span>
                 <span
                   className={`rounded-md px-1.5 py-0.2 text-[10px] font-black ${
-                    foreignRemainingDiff < 0
-                      ? 'bg-rose-200 text-rose-800'
-                      : 'bg-emerald-200 text-emerald-800'
+                    foreignRemainingDiff < 0 ? 'bg-rose-200 text-rose-800' : 'bg-emerald-200 text-emerald-800'
                   }`}
                 >
                   {foreignRemainingDiff < 0 ? '추가 필요' : '여유 남음'}
@@ -1257,33 +521,29 @@ export default function BudgetView({
                   ? `-${formatMoney(Math.abs(foreignRemainingDiff), tripCurrency)} 부족`
                   : `+${formatMoney(foreignRemainingDiff, tripCurrency)} 남음`}
               </p>
-              <p className="mt-0.5 text-[10px] text-slate-500">
-                {foreignRemainingDiff < 0
-                  ? `환전 체크된 예상 지출 기준 약 ${formatMoney(Math.abs(foreignRemainingDiff), tripCurrency)} 추가 환전이나 카드 결제가 필요합니다.`
-                  : '환전 체크된 예상 지출을 모두 쓰고도 환전 금액이 여유있게 남습니다.'}
-              </p>
             </div>
           </div>
         </section>
       )}
 
       {/* ======================================================== */}
-      {/* [요청사항] 회비 걷었을 시 환전잔액처럼 표시되는 회비 잔액 카드 (타임라인 '회비' 체크 내역만 반영) */}
+      {/* 3. 회비 카드 (회비 크게 + (원화) 작게 / 잔액 / 남은 지출금액(예상) / 차이) */}
       {/* ======================================================== */}
       {isCollected && collectionData && (
         <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-emerald-200 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2">
-              <span className="grid h-7 w-7 place-items-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
-                <WalletCards className="h-4 w-4" />
+              <span className="grid h-8 w-8 place-items-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
+                <WalletCards className="h-4.5 w-4.5" />
               </span>
               <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-bold text-slate-900">
+                <div className="flex items-baseline gap-1.5">
+                  <h2 className="text-base sm:text-lg font-black text-slate-900">회비</h2>
+                  <span className="text-xs font-semibold text-slate-400">
                     {isDualCollection
-                      ? `회비 잔액 (${currencyInfo.code} 외화 & KRW 원화)`
-                      : `회비 잔액 (${isCollectedForeign ? currencyInfo.code : '원화'})`}
-                  </h2>
+                      ? `(${currencyInfo.code} 외화 & KRW 원화)`
+                      : `(${isCollectedForeign ? currencyInfo.code : '원화'})`}
+                  </span>
                   <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-800">
                     회비 체크 {feeItems.length}건 반영
                   </span>
@@ -1319,7 +579,10 @@ export default function BudgetView({
                 <>
                   <button
                     type="button"
-                    onClick={() => setSplitModalMode('collection')}
+                    onClick={() => {
+                      setModalSelection(null)
+                      setSplitModalMode('collection')
+                    }}
                     className="ml-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-700 transition"
                   >
                     회비 수정
@@ -1341,13 +604,12 @@ export default function BudgetView({
           </div>
 
           {isDualCollection ? (
-            /* 해외여행 외화+원화 둘 다 걷었을 시 좌우 2분할 대시보드 */
             <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-              {/* 1) 현지 외화 회비 */}
+              {/* 현지 외화 회비 */}
               <div className="rounded-2xl bg-indigo-50/50 p-4 ring-1 ring-indigo-100 flex flex-col justify-between">
                 <div className="flex items-center justify-between pb-2.5 border-b border-indigo-100">
                   <span className="text-xs font-black text-indigo-700 flex items-center gap-1.5">
-                    <Coins className="h-4 w-4" /> 현지 외화 회비 ({currencyInfo.name} {currencyInfo.symbol})
+                    <Coins className="h-4 w-4" /> 현지 외화 ({currencyInfo.symbol})
                   </span>
                   <span className="text-xs font-extrabold text-indigo-900 tabular-nums">
                     걷은 총액: {formatMoney(dualForeignCollected, tripCurrency)}
@@ -1355,46 +617,39 @@ export default function BudgetView({
                 </div>
                 <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div className="rounded-xl bg-white p-3 ring-1 ring-indigo-100">
-                    <p className="text-[10px] font-bold text-slate-500">
-                      현재 외화 잔액
-                      <span className="ml-1 text-[9px] text-slate-400">(외화회비 - 회비체크지출)</span>
-                    </p>
+                    <p className="text-[11px] font-bold text-slate-500">잔액</p>
                     <p className={`mt-1 text-base font-black tabular-nums ${dualForeignBalance < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
                       {formatMoney(dualForeignBalance, tripCurrency)}
                     </p>
                     <p className="mt-0.5 text-[10px] text-slate-400">
-                      회비 차감 지출: {formatMoney(feeForeignActualTotal, tripCurrency)}
+                      지출: {formatMoney(feeForeignActualTotal, tripCurrency)}
                     </p>
                   </div>
                   <div className="rounded-xl bg-white p-3 ring-1 ring-indigo-100">
-                    <p className="text-[10px] font-bold text-slate-500">
-                      남은일정 외화 예상지출
-                      <span className="ml-1 text-[9px] text-slate-400">({upcomingFeeForeignItems.length}건 미입력)</span>
+                    <p className="text-[11px] font-bold text-slate-500">
+                      남은 지출금액(예상)
+                      <span className="ml-1 text-[9px] text-slate-400">({upcomingFeeForeignItems.length}건)</span>
                     </p>
                     <p className="mt-1 text-base font-black text-amber-600 tabular-nums">
                       {formatMoney(upcomingFeeForeignExpected, tripCurrency)}
                     </p>
-                    <p className="mt-0.5 text-[10px] text-slate-400">회비 체크 예정 외화</p>
                   </div>
                   <div className={`rounded-xl p-3 ring-1 ${dualForeignDiff < 0 ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-emerald-200'}`}>
-                    <p className="text-[10px] font-bold">차이 분석</p>
+                    <p className="text-[11px] font-bold">차이</p>
                     <p className="mt-1 text-base font-black tabular-nums">
                       {dualForeignDiff < 0
                         ? `-${formatMoney(Math.abs(dualForeignDiff), tripCurrency)} 부족`
                         : `+${formatMoney(dualForeignDiff, tripCurrency)} 남음`}
                     </p>
-                    <p className="mt-0.5 text-[10px] opacity-80">
-                      {dualForeignDiff < 0 ? '추가 외화 필요' : '외화 여유 남음'}
-                    </p>
                   </div>
                 </div>
               </div>
 
-              {/* 2) 국내/사전 원화 회비 */}
+              {/* 원화 회비 */}
               <div className="rounded-2xl bg-slate-50/70 p-4 ring-1 ring-slate-200/70 flex flex-col justify-between">
                 <div className="flex items-center justify-between pb-2.5 border-b border-slate-200/60">
                   <span className="text-xs font-black text-slate-700 flex items-center gap-1.5">
-                    <WalletCards className="h-4 w-4 text-slate-600" /> 국내/사전 원화 회비 (KRW ₩)
+                    <WalletCards className="h-4 w-4 text-slate-600" /> 원화 (KRW ₩)
                   </span>
                   <span className="text-xs font-extrabold text-slate-900 tabular-nums">
                     걷은 총액: {won(dualKrwCollected)}
@@ -1402,36 +657,27 @@ export default function BudgetView({
                 </div>
                 <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
-                    <p className="text-[10px] font-bold text-slate-500">
-                      현재 원화 잔액
-                      <span className="ml-1 text-[9px] text-slate-400">(원화회비 - 회비체크지출)</span>
-                    </p>
+                    <p className="text-[11px] font-bold text-slate-500">잔액</p>
                     <p className={`mt-1 text-base font-black tabular-nums ${dualKrwBalance < 0 ? 'text-rose-600' : 'text-slate-900'}`}>
                       {won(dualKrwBalance)}
                     </p>
-                    <p className="mt-0.5 text-[10px] text-slate-400">
-                      회비 차감 지출: {won(feeKrwActualTotal)}
-                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-400">지출: {won(feeKrwActualTotal)}</p>
                   </div>
                   <div className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
-                    <p className="text-[10px] font-bold text-slate-500">
-                      남은일정 원화 예상지출
-                      <span className="ml-1 text-[9px] text-slate-400">({upcomingFeeKrwItems.length}건 미입력)</span>
+                    <p className="text-[11px] font-bold text-slate-500">
+                      남은 지출금액(예상)
+                      <span className="ml-1 text-[9px] text-slate-400">({upcomingFeeKrwItems.length}건)</span>
                     </p>
                     <p className="mt-1 text-base font-black text-amber-600 tabular-nums">
                       {won(upcomingFeeKrwExpected)}
                     </p>
-                    <p className="mt-0.5 text-[10px] text-slate-400">회비 체크 예정 원화</p>
                   </div>
                   <div className={`rounded-xl p-3 ring-1 ${dualKrwDiff < 0 ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-emerald-200'}`}>
-                    <p className="text-[10px] font-bold">차이 분석</p>
+                    <p className="text-[11px] font-bold">차이</p>
                     <p className="mt-1 text-base font-black tabular-nums">
                       {dualKrwDiff < 0
                         ? `-${won(Math.abs(dualKrwDiff))} 부족`
                         : `+${won(dualKrwDiff)} 남음`}
-                    </p>
-                    <p className="mt-0.5 text-[10px] opacity-80">
-                      {dualKrwDiff < 0 ? '추가 원화 필요' : '원화 여유 남음'}
                     </p>
                   </div>
                 </div>
@@ -1439,12 +685,9 @@ export default function BudgetView({
             </div>
           ) : (
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {/* 1) 현재 회비 잔액: 걷은 회비 - 회비 체크 실제 지출 */}
+              {/* 1) 잔액 */}
               <div className="rounded-2xl bg-slate-50/80 p-3.5 ring-1 ring-slate-200/70">
-                <p className="text-[11px] font-semibold text-slate-500">
-                  현재 회비 잔액
-                  <span className="ml-1 text-[10px] text-slate-400">(걷은회비 - 회비체크지출)</span>
-                </p>
+                <p className="text-xs font-bold text-slate-600">잔액</p>
                 <p
                   className={`mt-1 text-xl font-black tabular-nums ${
                     collectedBalance < 0 ? 'text-rose-600' : 'text-slate-900'
@@ -1457,12 +700,12 @@ export default function BudgetView({
                 </p>
               </div>
 
-              {/* 2) 남은 일정 예상지출금액 (회비 체크된 실제 미입력건) */}
+              {/* 2) 남은 지출금액(예상) */}
               <div className="rounded-2xl bg-slate-50/80 p-3.5 ring-1 ring-slate-200/70">
-                <p className="text-[11px] font-semibold text-slate-500">
-                  남은일정 회비 예상지출금액
-                  <span className="ml-1 text-[10px] text-slate-400">
-                    ({upcomingCollectedItems.length}건 미입력)
+                <p className="text-xs font-bold text-slate-600">
+                  남은 지출금액(예상)
+                  <span className="ml-1 text-[10px] font-semibold text-slate-400">
+                    ({upcomingCollectedItems.length}건)
                   </span>
                 </p>
                 <p className="mt-1 text-xl font-black text-amber-600 tabular-nums">
@@ -1473,7 +716,7 @@ export default function BudgetView({
                 </p>
               </div>
 
-              {/* 3) 차이 분석 (회비 잔액 - 남은예상) */}
+              {/* 3) 차이 */}
               <div
                 className={`rounded-2xl p-3.5 ring-1 ${
                   collectedRemainingDiff < 0
@@ -1481,8 +724,8 @@ export default function BudgetView({
                     : 'bg-emerald-50/70 ring-emerald-200'
                 }`}
               >
-                <p className="text-[11px] font-bold text-slate-600 flex items-center justify-between">
-                  <span>차이 분석 (잔액 - 남은예상)</span>
+                <p className="text-xs font-bold text-slate-600 flex items-center justify-between">
+                  <span>차이</span>
                   <span
                     className={`rounded-md px-1.5 py-0.2 text-[10px] font-black ${
                       collectedRemainingDiff < 0
@@ -1502,14 +745,6 @@ export default function BudgetView({
                     ? `-${formatMoney(Math.abs(collectedRemainingDiff), collectedCurrency)} 부족`
                     : `+${formatMoney(collectedRemainingDiff, collectedCurrency)} 남음`}
                 </p>
-                <p className="mt-0.5 text-[10px] text-slate-500">
-                  {collectedRemainingDiff < 0
-                    ? `회비 체크 예상 경비 지출 시 약 ${formatMoney(
-                        Math.abs(collectedRemainingDiff),
-                        collectedCurrency
-                      )}의 추가 회비 걷기가 필요합니다.`
-                    : '회비 체크된 예상 지출을 모두 쓰고도 회비가 여유있게 남습니다.'}
-                </p>
               </div>
             </div>
           )}
@@ -1517,560 +752,24 @@ export default function BudgetView({
       )}
 
       {/* ======================================================== */}
-      {/* 4. [요청사항 4] '전체 일정 기준 정산 요약' (상세내역에서 선택된 일정 금액만 반영) */}
-      {/* 해외여행일 시 금액칸을 좌우로 반 나누어 [현지외화] / [원화] 둘 다 표시 */}
+      {/* 4. 통합 카드 (체크된 일정 정산 요약 + 필터 선택 + 카테고리별 지출 금액) + 지출 상세내역 */}
       {/* ======================================================== */}
-      <section className="rounded-3xl bg-indigo-50/70 p-4 ring-1 ring-indigo-200/80 shadow-sm sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 place-items-center rounded-2xl bg-indigo-600 text-white shadow-sm shrink-0">
-              <CheckSquare className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  전체 일정 기준 정산 요약
-                </h3>
-                <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-extrabold text-indigo-700">
-                  선택 {targetItemsForSettlement.length}건
-                </span>
-              </div>
-              <p className="text-xs text-slate-500">
-                하단 지출 상세내역에서 선택(체크)된 일정의 금액만 합산되어 표시됩니다.
-              </p>
-            </div>
-          </div>
-
-          {/* 회비 걷기 / 정산하기 버튼 (관리자 전용) */}
-          {!readOnly && (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setSplitModalMode('collection')}
-                className="flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition active:scale-95"
-              >
-                <WalletCards className="h-3.5 w-3.5" />
-                <span>회비걷기</span>
-              </button>
-              <button
-                onClick={() => setSplitModalMode('settle')}
-                className="flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition active:scale-95"
-              >
-                <Calculator className="h-3.5 w-3.5" />
-                <span>정산하기</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* 금액 카드 2개: 해외여행 시 [외화 묶음 (실제/예상)] / [원화 묶음 (실제/예상)]
-                          국내여행 시 [선택 일정 실제 총액] / [선택 일정 예상 총액] */}
-        <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {isOverseas ? (
-            <>
-              {/* 1) 왼쪽 칸: 선택일정 실제 총액 (외화) + 선택일정 예상 총액 (외화) */}
-              <div className="rounded-2xl bg-white p-3 ring-1 ring-indigo-100">
-                <div className="flex items-center justify-between mb-1.5">
-                  <p className="text-xs sm:text-sm font-black text-indigo-700 flex items-center gap-1.5">
-                    <Coins className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>외화 ({currencyInfo.symbol})</span>
-                  </p>
-                  <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-extrabold text-indigo-600 ring-1 ring-indigo-200">
-                    현지 지출
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 divide-x divide-slate-100 pt-0.5">
-                  <div className="pr-2">
-                    <span className="text-[10px] font-bold text-indigo-500 block truncate">선택 일정 실제 총액</span>
-                    <p className="text-sm sm:text-base font-black text-indigo-700 tabular-nums truncate">
-                      {formatMoney(targetForeignActual, tripCurrency)}
-                    </p>
-                  </div>
-                  <div className="pl-2">
-                    <span className="text-[10px] font-bold text-slate-700 block truncate">선택 일정 예상 총액</span>
-                    <p className="text-sm sm:text-base font-black text-slate-900 tabular-nums truncate">
-                      {formatMoney(targetForeignExpected, tripCurrency)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* 2) 오른쪽 칸: 선택일정 실제 총액 (원화) + 선택일정 예상 총액 (원화) */}
-              <div className="rounded-2xl bg-white p-3 ring-1 ring-emerald-100">
-                <div className="flex items-center justify-between mb-1.5">
-                  <p className="text-xs sm:text-sm font-black text-emerald-700 flex items-center gap-1.5">
-                    <Wallet className="h-3.5 w-3.5 text-emerald-600" />
-                    <span>원화 (₩)</span>
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 divide-x divide-slate-100 pt-0.5">
-                  <div className="pr-2">
-                    <span className="text-[10px] font-bold text-emerald-600 block truncate">선택 일정 실제 총액</span>
-                    <p className="text-sm sm:text-base font-black text-emerald-700 tabular-nums truncate">
-                      {won(targetKrwActual)}
-                    </p>
-                  </div>
-                  <div className="pl-2">
-                    <span className="text-[10px] font-bold text-slate-700 block truncate">선택 일정 예상 총액</span>
-                    <p className="text-sm sm:text-base font-black text-slate-900 tabular-nums truncate">
-                      {won(targetKrwExpected)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              {/* 국내여행 1) 선택 일정 실제 총액 */}
-              <div className="rounded-2xl bg-white p-3 ring-1 ring-indigo-100">
-                <p className="text-xs sm:text-sm font-black text-slate-800 mb-1.5">선택 일정 실제 총액</p>
-                <p className="text-base sm:text-lg font-black text-indigo-700 tabular-nums">
-                  {won(targetActualTotal)}
-                </p>
-              </div>
-
-              {/* 국내여행 2) 선택 일정 예상 총액 */}
-              <div className="rounded-2xl bg-white p-3 ring-1 ring-indigo-100">
-                <p className="text-xs sm:text-sm font-black text-slate-800 mb-1.5">선택 일정 예상 총액</p>
-                <p className="text-base sm:text-lg font-black text-amber-600 tabular-nums">
-                  {won(targetExpectedTotal)}
-                </p>
-              </div>
-            </>
-          )}
-        </div>
-      </section>
-
-      {/* ======================================================== */}
-      {/* 5. 필터 선택 (우측 상단에 전체(실제+예상) / 실제 지출액 / 예상 지출액 배치) */}
-      {/* ======================================================== */}
-      <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <CalendarDays className="h-4 w-4 text-indigo-600" />
-            <h2 className="text-sm font-bold text-slate-800">필터 선택</h2>
-          </div>
-
-          <div className="inline-flex rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200/60">
-            {[
-              { id: 'all', label: '전체 (실제+예상)' },
-              { id: 'actual', label: '실제 지출액' },
-              { id: 'expected', label: '예상 지출액' },
-            ].map(({ id, label }) => {
-              const active = amountFilter === id
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  id={`filter-amount-${id}`}
-                  onClick={() => handleAmountFilterChange(id)}
-                  className={`rounded-xl px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-extrabold transition active:scale-95 ${
-                    active
-                      ? 'bg-white text-indigo-600 shadow-sm ring-1 ring-indigo-200'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {label}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="no-scrollbar flex flex-wrap items-center gap-2">
-          {/* 전체일정 버튼 */}
-          <button
-            onClick={() => handleToggleDay('all')}
-            className={`shrink-0 rounded-2xl px-4 py-2 text-xs font-extrabold transition active:scale-95 ${
-              selectedDays.includes('all')
-                ? 'bg-slate-900 text-white shadow-md'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            전체일정
-          </button>
-
-          {/* 1일차 ~ n일차 버튼들 */}
-          {Array.from({ length: dayCount }, (_, i) => i + 1).map((d) => {
-            const isSelected = selectedDays.includes(d)
-            return (
-              <button
-                key={d}
-                onClick={() => handleToggleDay(d)}
-                className={`flex shrink-0 items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-bold transition active:scale-95 ${
-                  isSelected
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                {isSelected && <Check className="h-3.5 w-3.5" />}
-                <span>{d}일차</span>
-                <span
-                  className={`text-[10px] ${
-                    isSelected ? 'text-indigo-200' : 'text-slate-400'
-                  }`}
-                >
-                  {dayLabel(d)}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      </section>
-
-      {/* ======================================================== */}
-      {/* 6. 카테고리별 지출 금액 (클릭 시 해당 카테고리 전체 내역이 상세내역에서 모두 선택됨) */}
-      {/* ======================================================== */}
-      <section className="rounded-3xl bg-white p-3.5 shadow-sm ring-1 ring-slate-200 sm:p-5">
-        <div className="mb-3 flex items-center gap-2">
-          <TrendingUp className="h-4 w-4 shrink-0 text-indigo-600" />
-          <h2 className="text-sm font-bold text-slate-800 whitespace-nowrap">
-            카테고리별 지출 금액
-          </h2>
-        </div>
-
-        {/* 카테고리 카드 8개 (모바일 한 줄 4개 배치 grid-cols-4) */}
-        <div className="grid grid-cols-4 gap-1.5 sm:gap-2 lg:grid-cols-8">
-          {/* 1) 전체(ALL) 금액 카드 */}
-          <button
-            onClick={() => handleToggleCategory('all')}
-            className={`rounded-xl p-1.5 sm:p-3 text-left ring-1 transition hover:-translate-y-0.5 active:scale-95 flex flex-col justify-between ${
-              selectedCats.length === 0
-                ? 'bg-indigo-50/90 ring-2 ring-indigo-500 shadow-sm'
-                : 'bg-slate-50 ring-slate-200 hover:bg-white hover:ring-slate-300'
-            }`}
-          >
-            <div>
-              {/* 상단 1줄: ALL 아이콘 + 전체 + n건, n% */}
-              <div className="flex items-center justify-between gap-0.5">
-                <div className="flex items-center gap-1 min-w-0">
-                  <span className="grid h-4 w-4 sm:h-6 sm:w-6 place-items-center rounded bg-indigo-600 text-[8px] sm:text-xs font-black text-white shrink-0">
-                    ALL
-                  </span>
-                  <span className="text-[10px] sm:text-xs font-extrabold text-slate-800 whitespace-nowrap shrink-0">전체</span>
-                </div>
-                <span className="text-[8px] sm:text-[10px] font-semibold text-slate-400 shrink-0 tabular-nums tracking-tighter whitespace-nowrap">
-                  {amountFilter === 'expected'
-                    ? `${dayFilteredItems.filter((i) => getExpected(i) > 0).length}건`
-                    : `${dayFilteredItems.filter((i) => getActual(i) > 0).length}건`}
-                </span>
-              </div>
-
-              {/* 금액 영역: 실제지출 / 예상지출 */}
-              <div className="mt-1 space-y-0.5 text-left">
-                {isOverseas ? (
-                  <>
-                    <p className="text-[9px] sm:text-[11px] font-black text-indigo-700 truncate tabular-nums">
-                      {formatMoney(
-                        amountFilter === 'expected'
-                          ? dayFilteredForeignExpectedTotal
-                          : dayFilteredForeignActualTotal,
-                        tripCurrency
-                      )}
-                    </p>
-                    <p className="text-[8px] sm:text-[10px] font-bold text-emerald-700 truncate tabular-nums">
-                      {won(
-                        amountFilter === 'expected'
-                          ? dayFilteredKrwExpectedTotal
-                          : dayFilteredKrwActualTotal
-                      )}
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p
-                      className="text-[10px] sm:text-xs font-black text-slate-900 truncate tabular-nums"
-                      title={
-                        amountFilter === 'expected'
-                          ? won(dayFilteredExpectedTotal)
-                          : won(dayFilteredActualTotal)
-                      }
-                    >
-                      {amountFilter === 'expected'
-                        ? won(dayFilteredExpectedTotal)
-                        : won(dayFilteredActualTotal)}
-                    </p>
-                    <p className="text-[8px] sm:text-[10px] font-semibold text-slate-400 truncate tabular-nums">
-                      예상 {formatShortMoney(dayFilteredExpectedTotal, 'KRW')}
-                    </p>
-                  </>
-                )}
-              </div>
-            </div>
-
-            <div className="mt-1 h-0.5 sm:h-1 w-full rounded-full bg-indigo-500" />
-          </button>
-
-          {/* 2) 각 카테고리별 금액 카드 */}
-          {CATEGORY_KEYS.map((k) => {
-            const c = CATEGORIES[k]
-            const Icon = c.icon
-            const catInfo = catSumsForSelectedDays[k]
-            const catForeign = catSumsForeignForSelectedDays[k]
-            const catKrw = catSumsKrwForSelectedDays[k]
-            const isOn = selectedCats.includes(k)
-
-            const displayVal =
-              amountFilter === 'expected' ? catInfo.expectedSum : catInfo.actualSum
-            const totalForPct =
-              amountFilter === 'expected' ? dayFilteredExpectedTotal : dayFilteredActualTotal
-            const p = pct(displayVal, totalForPct)
-
-            // 해외여행 분할 금액
-            const foreignVal =
-              amountFilter === 'expected' ? catForeign.expectedSum : catForeign.actualSum
-            const krwVal =
-              amountFilter === 'expected' ? catKrw.expectedSum : catKrw.actualSum
-
-            return (
-              <button
-                key={k}
-                id={`budget-cat-card-${k}`}
-                onClick={() => handleToggleCategory(k)}
-                className={`relative rounded-xl p-1.5 sm:p-3 text-left ring-1 transition hover:-translate-y-0.5 active:scale-95 flex flex-col justify-between ${
-                  isOn
-                    ? 'bg-white ring-2 ring-indigo-500 shadow-sm'
-                    : 'bg-slate-50/70 ring-slate-200 hover:bg-white hover:ring-slate-300'
-                }`}
-              >
-                {isOn && (
-                  <span className="absolute top-1 right-1 flex h-3 w-3 sm:h-4 sm:w-4 items-center justify-center rounded-full bg-indigo-600 text-white shadow-xs">
-                    <Check className="h-2 w-2 stroke-[3]" />
-                  </span>
-                )}
-                <div>
-                  {/* 상단 1줄: 아이콘 + 카테고리명 + n건, n% */}
-                  <div className="flex items-center justify-between gap-0.5">
-                    <div className="flex items-center gap-1 min-w-0">
-                      <span
-                        className={`grid h-4 w-4 sm:h-6 sm:w-6 place-items-center rounded ${c.soft} shrink-0`}
-                      >
-                        <Icon className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5" />
-                      </span>
-                      <span className="text-[10px] sm:text-xs font-bold text-slate-700 whitespace-nowrap shrink-0">
-                        {c.label}
-                      </span>
-                    </div>
-                    {!isOn && (
-                      <span className="text-[8px] sm:text-[10px] font-semibold text-slate-400 shrink-0 tabular-nums tracking-tighter whitespace-nowrap">
-                        {amountFilter === 'expected' ? catInfo.expectedCount : catInfo.actualCount}건,{p.toFixed(0)}%
-                      </span>
-                    )}
-                  </div>
-
-                  {/* 금액 영역: 실제지출 / 예상지출 2줄 배치 */}
-                  <div className="mt-1 space-y-0.5 text-left">
-                    {isOverseas ? (
-                      <>
-                        <p className="text-[9px] sm:text-[11px] font-black text-indigo-700 truncate tabular-nums">
-                          {formatMoney(foreignVal, tripCurrency)}
-                        </p>
-                        <p className="text-[8px] sm:text-[10px] font-bold text-emerald-700 truncate tabular-nums">
-                          {won(krwVal)}
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <p
-                          className="text-[10px] sm:text-xs font-black text-slate-900 truncate tabular-nums"
-                          title={won(displayVal)}
-                        >
-                          {won(displayVal)}
-                        </p>
-                        <p className="text-[8px] sm:text-[10px] font-semibold text-slate-400 truncate tabular-nums">
-                          예상 {formatShortMoney(catInfo.expectedSum, 'KRW')}
-                        </p>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mt-1 h-0.5 sm:h-1 w-full overflow-hidden rounded-full bg-slate-200">
-                  <div
-                    className={`h-full ${c.bar} rounded-full transition-all duration-500`}
-                    style={{ width: `${p}%` }}
-                  />
-                </div>
-              </button>
-            )
-          })}
-        </div>
-      </section>
-
-      {/* ======================================================== */}
-      {/* 7. 지출 상세내역 (모두 선택 / 모두 해제 버튼 지원, 실제 소계 제거) */}
-      {/* ======================================================== */}
-      <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
-            <ReceiptText className="h-4 w-4 text-indigo-600" />
-            <h2 className="text-sm font-bold text-slate-800">
-              {selectedCats.length === 0
-                ? '전체'
-                : selectedCats.map((k) => CATEGORIES[k]?.label).join(', ')}{' '}
-              지출 상세내역
-            </h2>
-            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-extrabold text-indigo-600">
-              총 {finalExpenses.length}건
-            </span>
-          </div>
-
-          {/* 오른쪽: 모두 선택 / 모두 해제 버튼 나란히 배치 */}
-          {finalExpenses.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleSelectAllVisible}
-                className="flex items-center gap-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200/80 transition active:scale-95"
-              >
-                <CheckSquare className="h-3.5 w-3.5 text-indigo-600" />
-                <span>모두 선택</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleClearAllVisible}
-                className="flex items-center gap-1 rounded-xl bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 ring-1 ring-slate-200/80 transition active:scale-95"
-              >
-                <Square className="h-3.5 w-3.5 text-slate-400" />
-                <span>모두 해제</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {finalExpenses.length === 0 ? (
-          <div className="py-12 text-center">
-            <p className="text-sm font-semibold text-slate-400">
-              선택한 조건의 지출 내역이 없습니다.
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              다른 일차나 카테고리, 금액 필터를 선택해보세요.
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {finalExpenses.map((item) => {
-              const act = getActual(item)
-              const exp = getExpected(item)
-              const isChecked = selectedItemIds.has(item.id)
-              const itemCurrency = item.currency || (isOverseas ? tripCurrency : 'KRW')
-              const isKrw = itemCurrency === 'KRW'
-
-              return (
-                <div
-                  key={item.id}
-                  onClick={() => handleToggleItemCheck(item.id)}
-                  className={`flex items-start gap-3 py-3 transition rounded-xl px-2.5 -mx-2.5 cursor-pointer ${
-                    isChecked
-                      ? 'bg-indigo-50/70 hover:bg-indigo-50'
-                      : 'hover:bg-slate-50/80'
-                  }`}
-                >
-                  {/* 개별 체크박스 */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleToggleItemCheck(item.id)
-                    }}
-                    className="mt-1 text-slate-400 hover:text-indigo-600 transition shrink-0"
-                    aria-label="일정 선택"
-                  >
-                    {isChecked ? (
-                      <CheckSquare className="h-4 w-4 text-indigo-600" />
-                    ) : (
-                      <Square className="h-4 w-4 text-slate-300" />
-                    )}
-                  </button>
-
-                  {/* 일차 뱃지 */}
-                  <span className="mt-0.5 shrink-0 rounded-lg bg-indigo-50 px-2 py-1 text-xs font-black text-indigo-600">
-                    D{item.day}
-                  </span>
-
-                  {/* 일정명 및 시간, 카테고리, 메모 */}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-bold text-slate-900 leading-snug">{item.title}</p>
-                      <CategoryBadge category={item.category} />
-                      {/* 화폐 뱃지 (해외여행 시 외화=파랑, 원화=초록 통일) */}
-                      {isOverseas && (
-                        <span
-                          className={`rounded-md px-1.5 py-0.2 text-[10px] font-extrabold ring-1 ${
-                            isKrw
-                              ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                              : 'bg-indigo-50 text-indigo-700 ring-indigo-200'
-                          }`}
-                        >
-                          {itemCurrency}
-                        </span>
-                      )}
-                      {item.deductFrom === 'fee' && (
-                        <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-100 px-1.5 py-0.2 text-[10px] font-extrabold text-emerald-800 ring-1 ring-emerald-300">
-                          <Check className="h-2.5 w-2.5 stroke-[3]" /> 회비 차감
-                        </span>
-                      )}
-                      {item.deductFrom === 'exchange' && (
-                        <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-100 px-1.5 py-0.2 text-[10px] font-extrabold text-amber-800 ring-1 ring-amber-300">
-                          <Check className="h-2.5 w-2.5 stroke-[3]" /> 환전 차감
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                      <span className="inline-flex items-center gap-1 font-medium">
-                        <Clock className="h-3 w-3" />
-                        {item.time || '--:--'}
-                      </span>
-                      {item.memo && (
-                        <span className="line-clamp-1 text-slate-500">· {item.memo}</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 지출 금액: 실제 지출액 위(외화=파랑, 원화=초록) / 예상 지출액 아래(회색) */}
-                  <div className="shrink-0 text-right">
-                    {amountFilter === 'all' && (
-                      <div>
-                        {/* 실제 지출액 (위) */}
-                        <p
-                          className={`text-sm tabular-nums ${
-                            act > 0
-                              ? `font-black ${
-                                  isOverseas && isKrw ? 'text-emerald-600' : 'text-indigo-600'
-                                }`
-                              : 'text-slate-400 font-medium'
-                          }`}
-                        >
-                          {act > 0 ? formatMoney(act, itemCurrency) : '실제: 미입력'}
-                        </p>
-                        {/* 예상 지출액 (아래 - 국내여행과 동일하게 회색) */}
-                        <p className="text-xs font-bold text-slate-400 tabular-nums">
-                          예상: {formatMoney(exp, itemCurrency)}
-                        </p>
-                      </div>
-                    )}
-
-                    {amountFilter === 'actual' && (
-                      <p
-                        className={`text-sm font-black tabular-nums ${
-                          isOverseas && isKrw ? 'text-emerald-600' : 'text-indigo-600'
-                        }`}
-                      >
-                        {act > 0 ? formatMoney(act, itemCurrency) : '0원'}
-                      </p>
-                    )}
-
-                    {amountFilter === 'expected' && (
-                      <p className="text-sm font-black text-slate-400 tabular-nums">
-                        {formatMoney(exp, itemCurrency)}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </section>
+      <CheckedSettlementPanel
+        items={items}
+        dayCount={dayCount}
+        dayLabel={dayLabel}
+        tripType={tripType}
+        tripCurrency={tripCurrency}
+        readOnly={readOnly}
+        onOpenCollection={(sel) => {
+          setModalSelection(sel)
+          setSplitModalMode('collection')
+        }}
+        onOpenSettle={(sel) => {
+          setModalSelection(sel)
+          setSplitModalMode('settle')
+        }}
+      />
 
       {/* 정산하기 / 회비 걷기 공용 모달 */}
       <SplitSettlementModal
@@ -2079,37 +778,47 @@ export default function BudgetView({
         isCollection={splitModalMode === 'collection'}
         total={
           splitModalMode === 'collection'
-            ? !hasUserSelection && feeItems.length > 0
+            ? modalSelection?.count > 0
+              ? modalSelection.expectedTotal
+              : feeItems.length > 0
               ? feeExpectedTotal
-              : targetExpectedTotal
-            : targetActualTotal
+              : expectedTotal
+            : modalSelection?.count > 0
+            ? modalSelection.actualTotal
+            : actualTotal
         }
         foreignTotal={
           splitModalMode === 'collection'
-            ? !hasUserSelection && feeItems.length > 0
+            ? modalSelection?.count > 0
+              ? modalSelection.foreignExpected
+              : feeItems.length > 0
               ? feeForeignExpectedTotal
-              : targetForeignExpected
-            : targetForeignActual
+              : foreignExpectedTotal
+            : modalSelection?.count > 0
+            ? modalSelection.foreignActual
+            : foreignActualTotal
         }
         krwTotal={
           splitModalMode === 'collection'
-            ? !hasUserSelection && feeItems.length > 0
+            ? modalSelection?.count > 0
+              ? modalSelection.krwExpected
+              : feeItems.length > 0
               ? feeKrwExpectedTotal
-              : targetKrwExpected
-            : targetKrwActual
+              : krwExpectedTotal
+            : modalSelection?.count > 0
+            ? modalSelection.krwActual
+            : krwActualTotal
         }
         defaultHeadcount={headcount}
         tripTitle={
-          hasUserSelection
-            ? `${tripTitle} (선택된 ${selectedItemIds.size}개 일정)`
+          modalSelection?.count > 0
+            ? `${tripTitle} (선택된 ${modalSelection.count}개 일정)`
             : tripTitle
         }
         isSettled={isSettled}
         initialData={splitModalMode === 'settle' ? settlementData : null}
         onSave={(data) => {
-          if (splitModalMode === 'settle') {
-            onSaveSettlement?.(data)
-          }
+          if (splitModalMode === 'settle') onSaveSettlement?.(data)
           setSplitModalMode(null)
         }}
         onClear={() => {

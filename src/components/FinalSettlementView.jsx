@@ -14,6 +14,22 @@ import {
 } from 'lucide-react'
 import { CATEGORIES, CATEGORY_KEYS, won, formatMoney, getCurrency } from '../data'
 import SplitSettlementModal from './SplitSettlementModal'
+import CheckedSettlementPanel from './CheckedSettlementPanel'
+
+const pct = (v, t) => (t > 0 ? (v / t) * 100 : 0)
+
+const formatShortMoney = (n, currencyCode = 'KRW') => {
+  if (!n) return `0${currencyCode === 'KRW' ? '원' : ''}`
+  if (currencyCode === 'KRW') {
+    const man = n / 10000
+    if (Math.abs(n) >= 10000) {
+      const formatted = Number.isInteger(man) ? man : Number(man.toFixed(1))
+      return `${formatted.toLocaleString()}만원`
+    }
+    return `${n.toLocaleString()}원`
+  }
+  return formatMoney(n, currencyCode)
+}
 
 export default function FinalSettlementView({
   items = [],
@@ -145,6 +161,88 @@ export default function FinalSettlementView({
   }, [validItems])
 
   const safeHeadcount = Math.max(1, Number(headcount) || 1)
+
+  // 카테고리별 지출 비율 바 데이터 (실시간 정산에서 최종 결산으로 이동)
+  const isActualStarted = actualTotal > 0
+  const allCatActualSums = useMemo(() => {
+    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
+    validItems.forEach((i) => {
+      const act = getActual(i)
+      if (act > 0 && m[i.category] !== undefined) m[i.category] += act
+    })
+    return m
+  }, [validItems])
+  const allCatExpectedSums = useMemo(() => {
+    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
+    validItems.forEach((i) => {
+      const exp = getExpected(i)
+      if (exp > 0 && m[i.category] !== undefined) m[i.category] += exp
+    })
+    return m
+  }, [validItems])
+  const baseTotalForBar = isActualStarted ? actualTotal : expectedTotal
+  const baseSumsForBar = isActualStarted ? allCatActualSums : allCatExpectedSums
+  const sortedAllCats = useMemo(
+    () =>
+      CATEGORY_KEYS.filter((k) => baseSumsForBar[k] > 0).sort(
+        (a, b) => baseSumsForBar[b] - baseSumsForBar[a]
+      ),
+    [baseSumsForBar]
+  )
+
+  const isForeignActualStarted = foreignActualTotal > 0
+  const foreignCatActualSums = useMemo(() => {
+    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
+    validItems.filter(isForeignItem).forEach((i) => {
+      const act = getActual(i)
+      if (act > 0 && m[i.category] !== undefined) m[i.category] += act
+    })
+    return m
+  }, [validItems])
+  const foreignCatExpectedSums = useMemo(() => {
+    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
+    validItems.filter(isForeignItem).forEach((i) => {
+      const exp = getExpected(i)
+      if (exp > 0 && m[i.category] !== undefined) m[i.category] += exp
+    })
+    return m
+  }, [validItems])
+  const baseForeignTotalForBar = isForeignActualStarted ? foreignActualTotal : foreignExpectedTotal
+  const baseForeignSumsForBar = isForeignActualStarted ? foreignCatActualSums : foreignCatExpectedSums
+  const sortedForeignCats = useMemo(
+    () =>
+      CATEGORY_KEYS.filter((k) => baseForeignSumsForBar[k] > 0).sort(
+        (a, b) => baseForeignSumsForBar[b] - baseForeignSumsForBar[a]
+      ),
+    [baseForeignSumsForBar]
+  )
+
+  const isKrwActualStarted = krwActualTotal > 0
+  const krwCatActualSums = useMemo(() => {
+    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
+    validItems.filter(isKrwItem).forEach((i) => {
+      const act = getActual(i)
+      if (act > 0 && m[i.category] !== undefined) m[i.category] += act
+    })
+    return m
+  }, [validItems])
+  const krwCatExpectedSums = useMemo(() => {
+    const m = Object.fromEntries(CATEGORY_KEYS.map((k) => [k, 0]))
+    validItems.filter(isKrwItem).forEach((i) => {
+      const exp = getExpected(i)
+      if (exp > 0 && m[i.category] !== undefined) m[i.category] += exp
+    })
+    return m
+  }, [validItems])
+  const baseKrwTotalForBar = isKrwActualStarted ? krwActualTotal : krwExpectedTotal
+  const baseKrwSumsForBar = isKrwActualStarted ? krwCatActualSums : krwCatExpectedSums
+  const sortedKrwCats = useMemo(
+    () =>
+      CATEGORY_KEYS.filter((k) => baseKrwSumsForBar[k] > 0).sort(
+        (a, b) => baseKrwSumsForBar[b] - baseKrwSumsForBar[a]
+      ),
+    [baseKrwSumsForBar]
+  )
 
   return (
     <div className="space-y-5">
@@ -295,6 +393,167 @@ export default function FinalSettlementView({
               <p className="mt-1 text-xs text-slate-500">
                 실제 지출 총액 ÷ {safeHeadcount}명
               </p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ======================================================== */}
+      {/* 1-2. 카테고리별 지출 비율 바 & 범례 (실시간 정산에서 이동) */}
+      {/* ======================================================== */}
+      <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200/90 sm:p-6 space-y-5">
+        {isOverseas ? (
+          <>
+            <div>
+              <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
+                <span className="flex items-center gap-1 font-bold text-indigo-700">
+                  <Coins className="h-3.5 w-3.5" />
+                  현지 외화 ({currencyInfo.symbol}) 지출 비율 ({isForeignActualStarted ? '실제 외화 기준' : '예상 외화 기준'})
+                </span>
+                <span>{sortedForeignCats.length}개 카테고리</span>
+              </div>
+              <div className="flex h-10 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
+                {sortedForeignCats.map((k) => {
+                  const catObj = CATEGORIES[k]
+                  const p = pct(baseForeignSumsForBar[k], baseForeignTotalForBar)
+                  if (p <= 0) return null
+                  return (
+                    <div
+                      key={k}
+                      className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl`}
+                      style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
+                      title={`${catObj.label}: ${formatMoney(baseForeignSumsForBar[k], tripCurrency)} (${p.toFixed(1)}%)`}
+                    >
+                      {p >= 5 && (
+                        <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
+                          {catObj.label}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                {sortedForeignCats.map((k) => {
+                  const catObj = CATEGORIES[k]
+                  const val = baseForeignSumsForBar[k]
+                  const p = pct(val, baseForeignTotalForBar)
+                  return (
+                    <span
+                      key={k}
+                      className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
+                    >
+                      <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
+                      <span>{catObj.label}</span>
+                      <span className="font-bold tabular-nums text-slate-900">
+                        {formatMoney(val, tripCurrency)}
+                      </span>
+                      <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
+                    </span>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100">
+              <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
+                <span className="flex items-center gap-1 font-bold text-slate-700">
+                  <Wallet className="h-3.5 w-3.5 text-slate-600" />
+                  원화 (₩) 지출 비율 ({isKrwActualStarted ? '실제 원화 기준' : '예상 원화 기준'})
+                </span>
+                <span>{sortedKrwCats.length}개 카테고리</span>
+              </div>
+              <div className="flex h-10 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
+                {sortedKrwCats.map((k) => {
+                  const catObj = CATEGORIES[k]
+                  const p = pct(baseKrwSumsForBar[k], baseKrwTotalForBar)
+                  if (p <= 0) return null
+                  return (
+                    <div
+                      key={k}
+                      className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl`}
+                      style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
+                      title={`${catObj.label}: ${won(baseKrwSumsForBar[k])} (${p.toFixed(1)}%)`}
+                    >
+                      {p >= 5 && (
+                        <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
+                          {catObj.label}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                {sortedKrwCats.map((k) => {
+                  const catObj = CATEGORIES[k]
+                  const val = baseKrwSumsForBar[k]
+                  const p = pct(val, baseKrwTotalForBar)
+                  return (
+                    <span
+                      key={k}
+                      className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
+                    >
+                      <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
+                      <span>{catObj.label}</span>
+                      <span className="font-bold tabular-nums text-slate-900">
+                        {formatShortMoney(val, 'KRW')}
+                      </span>
+                      <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
+                    </span>
+                  )
+                })}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div>
+            <div className="flex items-center justify-between text-xs text-slate-500 mb-2 font-medium">
+              <span className="font-bold text-slate-700">
+                카테고리별 지출 비율 ({isActualStarted ? '실제 지출액 기준' : '예상 지출액 기준'})
+              </span>
+              <span>{sortedAllCats.length}개 카테고리</span>
+            </div>
+            <div className="flex h-11 w-full overflow-hidden rounded-2xl bg-slate-100 p-1 ring-1 ring-slate-200 shadow-inner">
+              {sortedAllCats.map((k) => {
+                const catObj = CATEGORIES[k]
+                const p = pct(baseSumsForBar[k], baseTotalForBar)
+                if (p <= 0) return null
+                return (
+                  <div
+                    key={k}
+                    className={`${catObj.bar} relative flex h-full items-center justify-center transition-all duration-300 first:rounded-l-xl last:rounded-r-xl`}
+                    style={{ width: `${p}%`, minWidth: p > 2 ? '14px' : '4px' }}
+                    title={`${catObj.label}: ${won(baseSumsForBar[k])} (${p.toFixed(1)}%)`}
+                  >
+                    {p >= 4 && (
+                      <span className="truncate px-1 text-[11px] font-extrabold text-white drop-shadow-sm select-none">
+                        {catObj.label}
+                      </span>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            <div className="mt-2.5 sm:mt-3 flex flex-wrap items-center gap-1.5 sm:gap-2">
+              {sortedAllCats.map((k) => {
+                const catObj = CATEGORIES[k]
+                const val = baseSumsForBar[k]
+                const p = pct(val, baseTotalForBar)
+                return (
+                  <span
+                    key={k}
+                    className="flex shrink-0 items-center gap-1 rounded-md sm:rounded-xl bg-slate-100 px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold text-slate-700 ring-1 ring-slate-200/60"
+                  >
+                    <span className={`h-1.5 w-1.5 sm:h-2.5 sm:w-2.5 rounded-full ${catObj.bar}`} />
+                    <span>{catObj.label}</span>
+                    <span className="font-bold tabular-nums text-slate-900">
+                      {formatShortMoney(val, 'KRW')}
+                    </span>
+                    <span className="text-[9px] sm:text-[10px] opacity-75">({p.toFixed(0)}%)</span>
+                  </span>
+                )
+              })}
             </div>
           </div>
         )}
@@ -463,6 +722,20 @@ export default function FinalSettlementView({
           )}
         </section>
       </div>
+
+      {/* ======================================================== */}
+      {/* 4. 최종 결산 하단 통합 카드 (체크된 일정 정산 요약 + 필터 선택 + 카테고리별 지출 금액 + 상세내역) */}
+      {/* ======================================================== */}
+      <CheckedSettlementPanel
+        items={items}
+        dayCount={dayCount}
+        dayLabel={dayLabel}
+        tripType={tripType}
+        tripCurrency={tripCurrency}
+        readOnly={readOnly}
+        onOpenSettle={() => setSettleModalOpen(true)}
+        showActionButtons={!readOnly}
+      />
 
       {/* 1/N 최종 정산 모달 */}
       {!readOnly && (
