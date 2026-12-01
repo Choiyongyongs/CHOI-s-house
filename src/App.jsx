@@ -90,6 +90,21 @@ const saved = (() => {
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토']
 
+// 여행 기간 중 오늘 날짜에 해당하는 일차가 있으면 그 일차 반환, 없으면 1일차 반환
+const getDefaultDayForTrip = (trip) => {
+  if (!trip?.startDate) return 1
+  const start = new Date(`${trip.startDate}T00:00:00`)
+  if (isNaN(start.getTime())) return 1
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const diffDays = Math.round((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1
+  const maxDays = Number(trip.dayCount) || 1
+  if (diffDays >= 1 && diffDays <= maxDays) {
+    return diffDays
+  }
+  return 1
+}
+
 const getInitialHomeSection = (hasTripParam) => {
   if (typeof window === 'undefined') return 'home'
   const hash = window.location.hash.replace(/^#/, '')
@@ -204,6 +219,7 @@ export default function App() {
   const [isMobileModalListOpen, setIsMobileModalListOpen] = useState(true) // 모바일 지도 모달 내 일정목록 접기/펼치기 상태
   const mapRef = useRef(null)
   const isSupabaseHydratedRef = useRef(false)
+  const lastAutoDayTripIdRef = useRef(null)
 
   // 앱 최초 실행 시 Supabase 클라우드 DB에서 여행 플랜 동기화
   useEffect(() => {
@@ -290,7 +306,13 @@ export default function App() {
       saveAuthorizedSharedTrip(currentTrip.id, getTripShareKey(currentTrip))
       setLastSharedTripId(currentTrip.id)
       syncUrlWithTrip(currentTrip)
+      // 해당 여행 플랜에 처음 진입할 때 오늘 날짜에 맞는 일차로 자동 설정 (없으면 1일차)
+      if (lastAutoDayTripIdRef.current !== currentTrip.id) {
+        lastAutoDayTripIdRef.current = currentTrip.id
+        setDay(getDefaultDayForTrip(currentTrip))
+      }
     } else if (!currentTripId && isOwner) {
+      lastAutoDayTripIdRef.current = null
       syncUrlWithTrip(null)
     }
   }, [currentTrip, currentTripId, canAccessCurrentTrip, isOwner])
@@ -1014,7 +1036,7 @@ export default function App() {
               if (mapMode === 'google') setMapMode('naver')
             }
             setActiveTab('packing') // 상세 클릭 시 첫번째 탭인 '체크리스트'
-            setDay(1)
+            setDay(getDefaultDayForTrip(sel))
             window.scrollTo({ top: 0, behavior: 'smooth' })
           }}
           onCreateTrip={handleCreateTrip}
