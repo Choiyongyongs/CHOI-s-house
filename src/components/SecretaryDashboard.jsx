@@ -37,6 +37,7 @@ import {
   generateBriefingViaEdge,
   fetchSchedulesByDate,
   fetchUpcomingSchedules,
+  fetchAllSchedules,
   addScheduleItem,
   toggleScheduleDone,
   deleteScheduleItem,
@@ -144,20 +145,64 @@ const GENERIC_CLASS_WORDS = new Set([
   '하반',
 ])
 
+const PARENT_PARTICIPATION_KEYWORDS = [
+  '부모참여',
+  '부모 참여',
+  '학부모참여',
+  '학부모 참여',
+  '가족참여',
+  '가족 참여',
+  '참여수업',
+  '참여 수업',
+  '부모참관',
+  '부모 참관',
+  '학부모참관',
+  '학부모 참관',
+  '공개수업',
+  '공개 수업',
+  '참관수업',
+  '참관 수업',
+  '부모상담',
+  '부모 상담',
+  '학부모상담',
+  '학부모 상담',
+]
+
+function getWeekRange(dateStr) {
+  const dt = new Date(`${dateStr}T00:00:00`)
+  if (isNaN(dt.getTime())) return { start: dateStr, end: dateStr }
+  const dayOfWeek = dt.getDay() // 0(일) ~ 6(토)
+  const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
+  const mon = new Date(dt)
+  mon.setDate(dt.getDate() + diffToMon)
+  const sun = new Date(mon)
+  sun.setDate(mon.getDate() + 6)
+  const fmt = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return { start: fmt(mon), end: fmt(sun) }
+}
+
 function getDaycareDimReason(item) {
   const text = `${item?.title || ''} ${item?.memo || ''}`
 
-  // 1) 아이들이 참여하지 않는 행사 (교사교육, 직원회의, 시설점검, 부모교육 등)
-  if (NON_CHILD_EVENT_KEYWORDS.some((kw) => text.includes(kw))) {
-    return '교사/비참여'
-  }
-  if ((text.includes('부모교육') || text.includes('부모 교육') || text.includes('학부모')) && !text.includes('참여')) {
-    return '부모/비참여'
+  // 0) 부모참여 관련 행사는 비참여(교사/부모교육 등)로 반투명 처리하지 않음
+  const isParentParticipation =
+    PARENT_PARTICIPATION_KEYWORDS.some((kw) => text.includes(kw)) ||
+    ((text.includes('부모') || text.includes('학부모') || text.includes('가족')) &&
+      (text.includes('참여') || text.includes('참관')))
+
+  // 1) 아이들이 참여하지 않는 행사 (교사교육, 직원회의, 시설점검 등)
+  if (!isParentParticipation) {
+    if (NON_CHILD_EVENT_KEYWORDS.some((kw) => text.includes(kw))) {
+      return '교사/비참여'
+    }
+    if (text.includes('부모교육') || text.includes('부모 교육')) {
+      return '부모/비참여'
+    }
   }
 
   // 우리 아이(만 4세 / 슬기반 / 전체) 명시 여부
-  const mentionsMyChild =
-    /만\s*4세|(?<!\d)4세|슬기반|슬기/.test(text)
+  const mentionsMyChild = /만\s*4세|(?<!\d)4세|슬기반|슬기/.test(text)
   const mentionsAll = /전체|전원|전연령/.test(text)
 
   if (mentionsMyChild || mentionsAll) {
@@ -165,8 +210,7 @@ function getDaycareDimReason(item) {
   }
 
   // 2) 다른 연령대(만0~3세, 만5세, 영아반 등) 전용 행사
-  const mentionsOtherAge =
-    /만\s*[01235]세|(?<!\d)[01235]세|영아반|영아/.test(text)
+  const mentionsOtherAge = /만\s*[01235]세|(?<!\d)[01235]세|영아반|영아/.test(text)
   if (mentionsOtherAge) {
     return '타 연령'
   }
@@ -227,10 +271,11 @@ export default function SecretaryDashboard({ onBackToTrips }) {
   // 전체 일정 원본 상태
   const [schedules, setSchedules] = useState([])
   const [upcomingSchedules, setUpcomingSchedules] = useState([])
+  const [allSchedules, setAllSchedules] = useState([])
   const [dbError, setDbError] = useState('')
 
   // 어린이집 스케줄 섹션 상태 (업로드 + 수동추가 토글)
-  const [daycareScope, setDaycareScope] = useState('upcoming') // 'selected' | 'upcoming'
+  const [daycareScope, setDaycareScope] = useState('week') // 'week' (이번주) | 'all' (전체일정)
   const [showDaycareAddForm, setShowDaycareAddForm] = useState(false)
   const [dcDate, setDcDate] = useState(() => getTodayKstString())
   const [dcTime, setDcTime] = useState('')
@@ -267,12 +312,13 @@ export default function SecretaryDashboard({ onBackToTrips }) {
     setBriefingError('')
     try {
       const ym = dateStr.slice(0, 7)
-      const [cachedBrief, mealRow, monthList, dayScheds, upcoming] = await Promise.all([
+      const [cachedBrief, mealRow, monthList, dayScheds, upcoming, allList] = await Promise.all([
         fetchCachedBriefing(dateStr),
         fetchMealByDate(dateStr),
         fetchMealsByMonth(ym),
         fetchSchedulesByDate(dateStr),
         fetchUpcomingSchedules(dateStr, 40),
+        fetchAllSchedules(200),
       ])
       setBriefing(cachedBrief)
       setBriefingCached(Boolean(cachedBrief))
@@ -280,6 +326,7 @@ export default function SecretaryDashboard({ onBackToTrips }) {
       setMonthMeals(monthList)
       setSchedules(dayScheds)
       setUpcomingSchedules(upcoming)
+      setAllSchedules(allList)
     } catch (err) {
       console.error('일상 비서 DB 로드 오류:', err)
       setDbError(
@@ -297,12 +344,14 @@ export default function SecretaryDashboard({ onBackToTrips }) {
   }, [selectedDate, loadDashboardFromDb])
 
   const reloadSchedules = async () => {
-    const [dayScheds, upcoming] = await Promise.all([
+    const [dayScheds, upcoming, allList] = await Promise.all([
       fetchSchedulesByDate(selectedDate),
       fetchUpcomingSchedules(selectedDate, 40),
+      fetchAllSchedules(200),
     ])
     setSchedules(dayScheds)
     setUpcomingSchedules(upcoming)
+    setAllSchedules(allList)
   }
 
   // Edge Function 호출 (브리핑 최초 생성 또는 수동 새로고침)
@@ -381,6 +430,7 @@ export default function SecretaryDashboard({ onBackToTrips }) {
       if (updated) {
         setSchedules((prev) => prev.map((s) => (s.id === item.id ? updated : s)))
         setUpcomingSchedules((prev) => prev.map((s) => (s.id === item.id ? updated : s)))
+        setAllSchedules((prev) => prev.map((s) => (s.id === item.id ? updated : s)))
       }
     } catch (err) {
       setDbError(err instanceof Error ? err.message : '일정 상태 변경에 실패했습니다.')
@@ -394,6 +444,7 @@ export default function SecretaryDashboard({ onBackToTrips }) {
       await deleteScheduleItem(item.id)
       setSchedules((prev) => prev.filter((s) => s.id !== item.id))
       setUpcomingSchedules((prev) => prev.filter((s) => s.id !== item.id))
+      setAllSchedules((prev) => prev.filter((s) => s.id !== item.id))
     } catch (err) {
       setDbError(err instanceof Error ? err.message : '일정 삭제에 실패했습니다.')
     }
@@ -448,19 +499,25 @@ export default function SecretaryDashboard({ onBackToTrips }) {
     }
   }
 
-  // 카테고리별 일정 분리
-  const daycareSelected = useMemo(
-    () => schedules.filter((s) => DAYCARE_CATEGORY_KEYS.includes(s.category)),
-    [schedules]
+  // 카테고리별 일정 분리 (어린이집: 이번주 / 전체일정)
+  const todayKst = useMemo(() => getTodayKstString(), [])
+  const currentWeekRange = useMemo(() => getWeekRange(selectedDate), [selectedDate])
+
+  const daycareAll = useMemo(
+    () => allSchedules.filter((s) => DAYCARE_CATEGORY_KEYS.includes(s.category)),
+    [allSchedules]
   )
-  const daycareUpcoming = useMemo(
-    () => upcomingSchedules.filter((s) => DAYCARE_CATEGORY_KEYS.includes(s.category)),
-    [upcomingSchedules]
+  const daycareThisWeek = useMemo(
+    () =>
+      daycareAll.filter(
+        (s) =>
+          s.schedule_date >= currentWeekRange.start &&
+          s.schedule_date <= currentWeekRange.end
+      ),
+    [daycareAll, currentWeekRange]
   )
   const displayedDaycareSchedules =
-    daycareScope === 'upcoming' ? daycareUpcoming : daycareSelected
-
-  const todayKst = useMemo(() => getTodayKstString(), [])
+    daycareScope === 'all' ? daycareAll : daycareThisWeek
 
   // 같은 날짜의 어린이집 스케줄을 한 칸(카드)에 묶어 그룹화
   const groupedDaycareSchedules = useMemo(() => {
@@ -1117,30 +1174,30 @@ export default function SecretaryDashboard({ onBackToTrips }) {
                 </form>
               )}
 
-              {/* 선택일 / 다가오는 일정 탭 */}
+              {/* 이번주 / 전체일정 탭 */}
               <div className="flex items-center justify-between">
                 <div className="inline-flex rounded-xl bg-white p-1 text-[11px] font-bold ring-1 ring-slate-200/80">
                   <button
                     type="button"
-                    onClick={() => setDaycareScope('selected')}
+                    onClick={() => setDaycareScope('week')}
                     className={`rounded-lg px-2.5 py-1 transition ${
-                      daycareScope === 'selected'
+                      daycareScope === 'week'
                         ? 'bg-amber-500 text-white shadow-xs'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    선택일 ({daycareSelected.length})
+                    이번주 ({daycareThisWeek.length})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDaycareScope('upcoming')}
+                    onClick={() => setDaycareScope('all')}
                     className={`rounded-lg px-2.5 py-1 transition ${
-                      daycareScope === 'upcoming'
+                      daycareScope === 'all'
                         ? 'bg-amber-500 text-white shadow-xs'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    다가오는 일정 ({daycareUpcoming.length})
+                    전체일정 ({daycareAll.length})
                   </button>
                 </div>
                 <span className="text-[11px] text-slate-400 font-medium">
@@ -1151,9 +1208,9 @@ export default function SecretaryDashboard({ onBackToTrips }) {
               {/* 어린이집 일정 목록 (같은 날짜는 한 칸에 묶기 · 오늘 날짜 테두리 강조 · 만4세/슬기반 외 & 비참여 행사 반투명) */}
               {groupedDaycareSchedules.length === 0 ? (
                 <div className="py-10 text-center rounded-2xl border border-dashed border-slate-200 bg-white/70 text-xs font-semibold text-slate-400">
-                  {daycareScope === 'upcoming'
-                    ? '등록된 어린이집 예정 일정이 없습니다. 스케줄표를 업로드하거나 수동 추가해 보세요.'
-                    : `${formatDateWithDay(selectedDate)}에 등록된 어린이집 일정이 없습니다.`}
+                  {daycareScope === 'all'
+                    ? '등록된 어린이집 일정이 없습니다. 스케줄표를 업로드하거나 수동 추가해 보세요.'
+                    : '이번주에 등록된 어린이집 일정이 없습니다.'}
                 </div>
               ) : (
                 <ul className="space-y-2.5 max-h-[380px] overflow-y-auto pr-0.5">

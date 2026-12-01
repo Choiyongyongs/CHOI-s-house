@@ -107,6 +107,22 @@ export async function fetchUpcomingSchedules(fromDateStr, limit = 15) {
   return Array.isArray(rows) ? rows : []
 }
 
+export async function fetchAllSchedules(limit = 200) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/secretary_schedules?order=schedule_date.asc,schedule_time.asc&limit=${limit}&select=*`,
+    {
+      method: 'GET',
+      headers: getHeaders(),
+    }
+  )
+
+  if (!res.ok) {
+    throw new Error(`전체 일정 조회 실패 (${res.status})`)
+  }
+  const rows = await res.json()
+  return Array.isArray(rows) ? rows : []
+}
+
 export async function addScheduleItem({ schedule_date, schedule_time = '', category = 'personal', title, memo = '' }) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/secretary_schedules`, {
     method: 'POST',
