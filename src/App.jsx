@@ -24,6 +24,7 @@ import {
   ChevronRight,
   ChevronDown,
   ChevronUp,
+  Receipt,
 } from 'lucide-react'
 import { INITIAL_TRIPS, uid, won, formatMoney, getDayColor, calculateStayInfo } from './data'
 import Collapsible from './components/Collapsible'
@@ -32,6 +33,7 @@ import ScheduleCard, { CategoryBadge } from './components/ScheduleCard'
 import TransitConnector from './components/TransitConnector'
 import AddScheduleModal from './components/AddScheduleModal'
 import BudgetView from './components/BudgetView'
+import FinalSettlementView from './components/FinalSettlementView'
 import PackingListView from './components/PackingListView'
 import TripListView, { getTripStatus } from './components/TripListView'
 import EditTripModal from './components/EditTripModal'
@@ -1193,25 +1195,26 @@ export default function App() {
             </div>
           </button>
 
-          {/* 탭 네비게이션: 1. 체크리스트 (첫번째 탭) / 2. 여행일정 & 지도 / 3. 가계부 & 정산 */}
-          <nav className="mt-3 grid grid-cols-3 gap-1 rounded-t-2xl bg-slate-100/70 p-1 pb-0" aria-label="상세 탭 전환">
+          {/* 탭 네비게이션: 1. 체크리스트 / 2. 여행일정 & 지도 / 3. 실시간 정산 / 4. 최종 결산 */}
+          <nav className="mt-3 grid grid-cols-4 gap-1 rounded-t-2xl bg-slate-100/70 p-1 pb-0" aria-label="상세 탭 전환">
             {[
               { k: 'packing', label: '체크리스트', icon: Luggage },
               { k: 'schedule_map', label: '여행일정 & 지도', icon: Route },
-              { k: 'budget', label: '가계부 & 정산', icon: Calculator },
+              { k: 'budget', label: '실시간 정산', icon: Calculator },
+              { k: 'final_settlement', label: '최종 결산', icon: Receipt },
             ].map(({ k, label, icon: Icon }) => (
               <button
                 key={k}
                 id={`tab-${k}`}
                 onClick={() => setActiveTab(k)}
                 aria-current={activeTab === k ? 'page' : undefined}
-                className={`flex items-center justify-center gap-1.5 rounded-t-xl py-2.5 text-xs sm:text-sm font-bold transition ${
+                className={`flex items-center justify-center gap-1 sm:gap-1.5 rounded-t-xl py-2.5 px-1 text-[11px] sm:text-sm font-bold transition ${
                   activeTab === k
                     ? 'bg-white text-indigo-600 shadow-xs border-b-2 border-indigo-600 font-black'
                     : 'text-slate-500 hover:bg-white/60 hover:text-slate-800'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
+                <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
                 <span className="truncate">{label}</span>
               </button>
             ))}
@@ -1513,7 +1516,7 @@ export default function App() {
 
                         return (
                           <Fragment key={item.id}>
-                            {idx > 0 && (() => {
+                            {idx > 0 && dayItems[idx - 1]?.showOnMap && item?.showOnMap && (() => {
                               const prevWithCoord = [...dayItems.slice(0, idx)].reverse().find((x) => x.lat && x.lng)
                               const effectiveFrom = {
                                 ...dayItems[idx - 1],
@@ -1581,7 +1584,7 @@ export default function App() {
         )}
 
         {/* ---------------------------------------------------- */}
-        {/* 탭 3. 가계부 & 정산 (총지출 요약, 컬러바 금액, 1/N 정산, 일차 다중선택 필터, 상세내역) */}
+        {/* 탭 3. 실시간 정산 (기존 가계부 & 정산 기능 전체) */}
         {/* ---------------------------------------------------- */}
         {activeTab === 'budget' && (
           <BudgetView
@@ -1602,6 +1605,30 @@ export default function App() {
             collectionData={currentTrip?.collectionData}
             onSaveCollection={(data) => updateCurrentTrip({ isCollected: true, collectionData: data })}
             onClearCollection={() => updateCurrentTrip({ isCollected: false, collectionData: null })}
+            readOnly={isReadOnly}
+          />
+        )}
+
+        {/* ---------------------------------------------------- */}
+        {/* 탭 4. 최종 결산 (여행 전체 최종 실제 지출 · 회비/환전 최종 잔액 · 일차별/카테고리별 결산) */}
+        {/* ---------------------------------------------------- */}
+        {activeTab === 'final_settlement' && (
+          <FinalSettlementView
+            items={items.filter((i) => i.day <= dayCount && !i.isAlternative)}
+            dayCount={dayCount}
+            headcount={headcount}
+            dayLabel={dayLabel}
+            tripTitle={tripTitle}
+            tripType={currentTrip?.tripType || 'domestic'}
+            tripCurrency={currentTrip?.currency || 'KRW'}
+            exchangedAmount={currentTrip?.exchangedAmount || 0}
+            isSettled={Boolean(currentTrip?.isSettled)}
+            settlementData={currentTrip?.settlementData}
+            onSaveSettlement={(data) => updateCurrentTrip({ isSettled: true, settlementData: data })}
+            onClearSettlement={() => updateCurrentTrip({ isSettled: false, settlementData: null })}
+            isCollected={Boolean(currentTrip?.isCollected)}
+            collectionData={currentTrip?.collectionData}
+            onSaveCollection={(data) => updateCurrentTrip({ isCollected: true, collectionData: data })}
             readOnly={isReadOnly}
           />
         )}
