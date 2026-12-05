@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS public.secretary_briefings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 4. 텔레그램 & 일상 관심 주식 종목 테이블
+CREATE TABLE IF NOT EXISTS public.secretary_watchlist (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  symbol TEXT NOT NULL UNIQUE,      -- 예: 005930.KS, AAPL, TSLA
+  name TEXT NOT NULL,               -- 표시명 (예: 삼성전자, 애플)
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ============================================================
 -- RLS (Row Level Security) 설정
 -- 기존 프로젝트(trips 테이블)의 프라이빗 비밀번호 게이트 + anon 키 연동 방식과 동일하게 구성
@@ -48,6 +57,7 @@ CREATE TABLE IF NOT EXISTS public.secretary_briefings (
 ALTER TABLE public.secretary_schedules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.secretary_meals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.secretary_briefings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.secretary_watchlist ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Allow all on secretary_schedules" ON public.secretary_schedules;
 CREATE POLICY "Allow all on secretary_schedules"
@@ -68,6 +78,14 @@ CREATE POLICY "Allow all on secretary_meals"
 DROP POLICY IF EXISTS "Allow all on secretary_briefings" ON public.secretary_briefings;
 CREATE POLICY "Allow all on secretary_briefings"
   ON public.secretary_briefings
+  FOR ALL
+  TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow all on secretary_watchlist" ON public.secretary_watchlist;
+CREATE POLICY "Allow all on secretary_watchlist"
+  ON public.secretary_watchlist
   FOR ALL
   TO anon, authenticated
   USING (true)
