@@ -17,6 +17,9 @@ import {
   Trash2,
   Check,
   TrendingUp,
+  TrendingDown,
+  Star,
+  Newspaper,
   ExternalLink,
   Baby,
   Briefcase,
@@ -45,6 +48,10 @@ import {
   fetchMealsByMonth,
   uploadAndParseMealFile,
   uploadAndParseDaycareScheduleFile,
+  fetchWatchlistItems,
+  addWatchlistViaEdge,
+  refreshWatchlistViaEdge,
+  deleteWatchlistItem,
 } from '../services/secretaryService'
 
 const DAYCARE_CATEGORY_KEYS = ['daycare', 'supplies', 'event']
@@ -234,6 +241,34 @@ function getAirBadgeStyle(grade) {
   return 'bg-slate-100 text-slate-500'
 }
 
+function formatStockPrice(price, currency, symbol = '') {
+  if (price === null || price === undefined || isNaN(Number(price))) return '-'
+  const num = Number(price)
+  if (symbol === 'KRW=X') {
+    return `${num.toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}원`
+  }
+  if (symbol.startsWith('^')) {
+    return num.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  }
+  if (currency === 'KRW') {
+    return `${Math.round(num).toLocaleString('ko-KR')}원`
+  }
+  if (currency === 'USD') {
+    return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  }
+  return `${num.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency || ''}`.trim()
+}
+
+function formatStockChange(change, currency, symbol = '') {
+  if (change === null || change === undefined || isNaN(Number(change))) return ''
+  const num = Number(change)
+  const sign = num > 0 ? '+' : ''
+  if (currency === 'KRW' && !symbol.startsWith('^') && symbol !== 'KRW=X') {
+    return `${sign}${Math.round(num).toLocaleString('ko-KR')}원`
+  }
+  return `${sign}${num.toFixed(2)}`
+}
+
 function WeatherIcon({ code, className = 'h-8 w-8' }) {
   if (code === 'Rain' || code === 'Drizzle' || code === 'Thunderstorm') {
     return <CloudRain className={`${className} text-sky-600`} />
@@ -296,6 +331,15 @@ export default function SecretaryDashboard({ onBackToTrips }) {
   const [pfMemo, setPfMemo] = useState('')
   const [savingPf, setSavingPf] = useState(false)
 
+  // 관심종목 시세 & 관련 뉴스 상태 (텔레그램 봇과 DB 공유)
+  const [watchlistRows, setWatchlistRows] = useState([])
+  const [liveWatchlist, setLiveWatchlist] = useState(null)
+  const [stockQuery, setStockQuery] = useState('')
+  const [addingStock, setAddingStock] = useState(false)
+  const [refreshingStocks, setRefreshingStocks] = useState(false)
+  const [stockError, setStockError] = useState('')
+  const [stockStatusMsg, setStockStatusMsg] = useState('')
+
   const selectedYearMonth = useMemo(() => selectedDate.slice(0, 7), [selectedDate])
 
   const handleChangeDate = (nextDate) => {
@@ -312,14 +356,16 @@ export default function SecretaryDashboard({ onBackToTrips }) {
     setBriefingError('')
     try {
       const ym = dateStr.slice(0, 7)
-      const [cachedBrief, mealRow, monthList, dayScheds, upcoming, allList] = await Promise.all([
-        fetchCachedBriefing(dateStr),
-        fetchMealByDate(dateStr),
-        fetchMealsByMonth(ym),
-        fetchSchedulesByDate(dateStr),
-        fetchUpcomingSchedules(dateStr, 40),
-        fetchAllSchedules(200),
-      ])
+      const [cachedBrief, mealRow, monthList, dayScheds, upcoming, allList, watchRows] =
+        await Promise.all([
+          fetchCachedBriefing(dateStr),
+          fetchMealByDate(dateStr),
+          fetchMealsByMonth(ym),
+          fetchSchedulesByDate(dateStr),
+          fetchUpcomingSchedules(dateStr, 40),
+          fetchAllSchedules(200),
+          fetchWatchlistItems(),
+        ])
       setBriefing(cachedBrief)
       setBriefingCached(Boolean(cachedBrief))
       setTodayMeal(mealRow)
@@ -327,6 +373,8 @@ export default function SecretaryDashboard({ onBackToTrips }) {
       setSchedules(dayScheds)
       setUpcomingSchedules(upcoming)
       setAllSchedules(allList)
+      setWatchlistRows(watchRows)
+      setLiveWatchlist(null)
     } catch (err) {
       console.error('일상 비서 DB 로드 오류:', err)
       setDbError(
@@ -364,11 +412,72 @@ export default function SecretaryDashboard({ onBackToTrips }) {
       if (res?.data) {
         setBriefing(res.data)
         setBriefingCached(Boolean(res.cached))
+        setLiveWatchlist(null)
       }
     } catch (err) {
       setBriefingError(err instanceof Error ? err.message : '브리핑 생성 중 오류가 발생했습니다.')
     } finally {
       setRefreshingBriefing(false)
+    }
+  }
+
+  // 관심종목 추가 (Edge Function에서 심볼 해석 + DB 저장 + 시세·뉴스 즉시 수집)
+  const handleAddStock = async (e) => {
+    e.preventDefault()
+    if (!stockQuery.trim() || addingStock) return
+    setAddingStock(true)
+    setStockError('')
+    setStockStatusMsg('')
+    try {
+      const res = await addWatchlistViaEdge(stockQuery, selectedDate)
+      setStockQuery('')
+      if (Array.isArray(res?.watchlist)) {
+        setLiveWatchlist(res.watchlist)
+      }
+      const nextRows = await fetchWatchlistItems()
+      setWatchlistRows(nextRows)
+      if (res?.added?.name) {
+        setStockStatusMsg(`⭐ ${res.added.name} (${res.added.symbol}) 관심종목에 추가되었습니다.`)
+      }
+    } catch (err) {
+      setStockError(err instanceof Error ? err.message : '관심종목 추가 중 오류가 발생했습니다.')
+    } finally {
+      setAddingStock(false)
+    }
+  }
+
+  // 관심종목 시세 & 관련뉴스만 빠르게 새로고침 (Gemini 미호출)
+  const handleRefreshWatchlist = async () => {
+    if (refreshingStocks) return
+    setRefreshingStocks(true)
+    setStockError('')
+    setStockStatusMsg('')
+    try {
+      const res = await refreshWatchlistViaEdge(selectedDate)
+      if (Array.isArray(res?.watchlist)) {
+        setLiveWatchlist(res.watchlist)
+        setStockStatusMsg(`관심종목 ${res.watchlist.length}개의 시세와 최근 뉴스를 업데이트했습니다.`)
+      }
+      const nextRows = await fetchWatchlistItems()
+      setWatchlistRows(nextRows)
+    } catch (err) {
+      setStockError(err instanceof Error ? err.message : '시세·뉴스 새로고침 중 오류가 발생했습니다.')
+    } finally {
+      setRefreshingStocks(false)
+    }
+  }
+
+  // 관심종목 삭제
+  const handleDeleteStock = async (symbol, name) => {
+    setStockError('')
+    setStockStatusMsg('')
+    try {
+      await deleteWatchlistItem(symbol)
+      setWatchlistRows((prev) => prev.filter((item) => item.symbol !== symbol))
+      setLiveWatchlist((prev) => (Array.isArray(prev) ? prev.filter((item) => item.symbol !== symbol) : prev))
+      setStockStatusMsg(`${name || symbol} 종목을 관심목록에서 삭제했습니다.`)
+    } catch (err) {
+      setStockError(err instanceof Error ? err.message : '관심종목 삭제 중 오류가 발생했습니다.')
     }
   }
 
@@ -548,6 +657,35 @@ export default function SecretaryDashboard({ onBackToTrips }) {
   const weather = briefing?.weather_json || null
   const ai = briefing?.ai_briefing_json || null
   const economy = briefing?.economy_json || null
+
+  // DB에 등록된 관심종목 목록(watchlistRows)과 최신 시세·뉴스 스냅샷(liveWatchlist 또는 economy.watchlist)을 결합
+  const displayedWatchlist = useMemo(() => {
+    const snapshots = Array.isArray(liveWatchlist)
+      ? liveWatchlist
+      : Array.isArray(economy?.watchlist)
+        ? economy.watchlist
+        : []
+    const snapBySymbol = new Map(snapshots.map((s) => [s.symbol, s]))
+
+    if (watchlistRows.length > 0) {
+      return watchlistRows.map((row) => {
+        const snap = snapBySymbol.get(row.symbol)
+        return snap
+          ? { ...snap, id: row.id || snap.id, name: row.name || snap.name }
+          : {
+              id: row.id,
+              symbol: row.symbol,
+              name: row.name,
+              price: null,
+              change: null,
+              change_pct: null,
+              currency: row.symbol.endsWith('.KS') || row.symbol.endsWith('.KQ') ? 'KRW' : 'USD',
+              news: [],
+            }
+      })
+    }
+    return snapshots
+  }, [watchlistRows, liveWatchlist, economy?.watchlist])
 
   const updatedTimeLabel = useMemo(() => {
     if (!briefing?.updated_at) return null
@@ -1525,9 +1663,9 @@ export default function SecretaryDashboard({ onBackToTrips }) {
         </section>
 
         {/* ============================================================ */}
-        {/* ROW 4: 국내외 시황 & 경제 리서치 요약 */}
+        {/* ROW 4: 국내외 시황 & 경제 리서치 요약 + 관심종목 시세 & 관련 뉴스 */}
         {/* ============================================================ */}
-        <section className="rounded-3xl bg-white p-5 shadow-xs ring-1 ring-slate-200/90 space-y-4">
+        <section className="rounded-3xl bg-white p-5 shadow-xs ring-1 ring-slate-200/90 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <span className="grid h-8 w-8 place-items-center rounded-xl bg-violet-50 text-violet-600 ring-1 ring-violet-100">
@@ -1538,10 +1676,194 @@ export default function SecretaryDashboard({ onBackToTrips }) {
                   국내외 시황 &amp; 경제 리서치 요약
                 </h2>
                 <p className="text-[11px] font-semibold text-slate-400">
-                  무료 경제 뉴스 RSS 수집 + Gemini 3.8 Flash 핵심 포인트 정리
+                  무료 경제 뉴스 RSS 수집 + Gemini 3.8 Flash 핵심 포인트 + 관심종목 일일 시세·관련뉴스
                 </p>
               </div>
             </div>
+          </div>
+
+          {/* 4-1. 내 관심종목 시세 & 최근 관련 뉴스 */}
+          <div className="rounded-2xl bg-slate-50/80 p-4 ring-1 ring-slate-200/80 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2">
+                <span className="grid h-7 w-7 place-items-center rounded-xl bg-amber-100 text-amber-600">
+                  <Star className="h-4 w-4 fill-amber-500 text-amber-500" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    관심종목 시세 &amp; 최근 관련뉴스 ({displayedWatchlist.length})
+                  </h3>
+                  <p className="text-[11px] font-medium text-slate-500">
+                    매일 아침 자동 갱신되며 텔레그램 <code>/주식</code> 목록과 연동됩니다.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <form onSubmit={handleAddStock} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={stockQuery}
+                    onChange={(e) => setStockQuery(e.target.value)}
+                    placeholder="종목명/티커 (예: 삼성전자, NVDA)"
+                    className="w-48 sm:w-56 rounded-xl border-0 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 ring-1 ring-slate-200 focus:ring-2 focus:ring-violet-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!stockQuery.trim() || addingStock}
+                    className="inline-flex items-center gap-1 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-40 px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition active:scale-95"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{addingStock ? '조회 중...' : '추가'}</span>
+                  </button>
+                </form>
+
+                <button
+                  type="button"
+                  onClick={handleRefreshWatchlist}
+                  disabled={refreshingStocks || displayedWatchlist.length === 0}
+                  className="inline-flex items-center gap-1 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-40 px-3 py-1.5 text-xs font-extrabold text-slate-700 ring-1 ring-slate-200 transition active:scale-95"
+                  title="관심종목 현재가와 최근 관련뉴스만 빠르게 새로고침합니다"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshingStocks ? 'animate-spin' : ''}`} />
+                  <span>{refreshingStocks ? '갱신 중...' : '시세·뉴스 새로고침'}</span>
+                </button>
+              </div>
+            </div>
+
+            {stockError && (
+              <div className="flex items-center gap-1.5 rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 ring-1 ring-rose-200">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{stockError}</span>
+              </div>
+            )}
+
+            {stockStatusMsg && !stockError && (
+              <div className="rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-700 ring-1 ring-slate-200">
+                {stockStatusMsg}
+              </div>
+            )}
+
+            {displayedWatchlist.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-200 bg-white/80 py-7 px-4 text-center space-y-1">
+                <p className="text-xs font-extrabold text-slate-600">
+                  등록된 관심종목이 아직 없습니다.
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  위 입력창에 &lsquo;삼성전자&rsquo;, &lsquo;SK하이닉스&rsquo;, &lsquo;TSLA&rsquo;, &lsquo;NVDA&rsquo; 등을 입력해 추가하면 매일 가격 등락과 관련 뉴스가 정리됩니다.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {displayedWatchlist.map((stock) => {
+                  const pct = stock.change_pct
+                  const isUp = typeof pct === 'number' && pct > 0
+                  const isDown = typeof pct === 'number' && pct < 0
+                  const priceColor = isUp
+                    ? 'text-rose-600'
+                    : isDown
+                      ? 'text-sky-600'
+                      : 'text-slate-800'
+                  const badgeStyle = isUp
+                    ? 'bg-rose-50 text-rose-700 ring-rose-200'
+                    : isDown
+                      ? 'bg-sky-50 text-sky-700 ring-sky-200'
+                      : 'bg-slate-100 text-slate-600 ring-slate-200'
+
+                  return (
+                    <div
+                      key={stock.symbol}
+                      className="flex flex-col justify-between rounded-2xl bg-white p-3.5 ring-1 ring-slate-200/90 hover:ring-violet-300 transition space-y-3"
+                    >
+                      {/* 종목 헤더 + 가격/등락 */}
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <h4 className="text-sm font-black text-slate-900 truncate">
+                                {stock.name}
+                              </h4>
+                              <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                                {stock.symbol}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStock(stock.symbol, stock.name)}
+                            className="grid h-6 w-6 shrink-0 place-items-center rounded-lg text-slate-300 hover:bg-rose-50 hover:text-rose-500 transition"
+                            aria-label={`${stock.name} 삭제`}
+                            title="관심종목 삭제"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        {stock.price !== null && stock.price !== undefined ? (
+                          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
+                            <span className={`text-lg font-black tabular-nums ${priceColor}`}>
+                              {formatStockPrice(stock.price, stock.currency, stock.symbol)}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-extrabold tabular-nums ring-1 ${badgeStyle}`}
+                            >
+                              {isUp && <TrendingUp className="h-3 w-3" />}
+                              {isDown && <TrendingDown className="h-3 w-3" />}
+                              <span>
+                                {formatStockChange(stock.change, stock.currency, stock.symbol)} (
+                                {isUp ? '+' : ''}
+                                {typeof pct === 'number' ? pct.toFixed(2) : '0.00'}%)
+                              </span>
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-[11px] font-semibold text-slate-400">
+                            상단 &lsquo;시세·뉴스 새로고침&rsquo;을 누르면 시세와 뉴스가 불러와집니다.
+                          </p>
+                        )}
+                      </div>
+
+                      {/* 최근 관련 뉴스 */}
+                      <div className="border-t border-slate-100 pt-2.5 space-y-1.5">
+                        <p className="flex items-center gap-1 text-[10px] font-extrabold text-slate-500">
+                          <Newspaper className="h-3 w-3 text-violet-500" />
+                          <span>최근 관련 뉴스</span>
+                        </p>
+                        {Array.isArray(stock.news) && stock.news.length > 0 ? (
+                          <ul className="space-y-1.5">
+                            {stock.news.slice(0, 3).map((n, idx) => (
+                              <li key={idx}>
+                                <a
+                                  href={n.link}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="group flex items-start justify-between gap-1.5 rounded-lg bg-slate-50/80 hover:bg-violet-50/70 px-2 py-1.5 transition"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-semibold text-slate-800 group-hover:text-violet-900 line-clamp-2 leading-snug">
+                                      {n.title}
+                                    </p>
+                                    <span className="text-[10px] font-medium text-slate-400">
+                                      {n.source || '관련뉴스'}
+                                      {n.pub_date ? ` · ${n.pub_date}` : ''}
+                                    </span>
+                                  </div>
+                                  <ExternalLink className="h-3 w-3 shrink-0 text-slate-300 group-hover:text-violet-600 mt-0.5" />
+                                </a>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="text-[11px] text-slate-400 py-1">
+                            수집된 최근 관련 뉴스가 없습니다.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

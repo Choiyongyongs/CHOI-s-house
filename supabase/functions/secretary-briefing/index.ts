@@ -197,6 +197,271 @@ async function fetchEconomyHeadlines() {
   return headlines.slice(0, 10)
 }
 
+// ============================================================
+// 3. 관심종목 시세(Yahoo Finance) & 종목별 최근 관련뉴스(Google News RSS)
+// ============================================================
+const KOREAN_STOCK_MAP: Record<string, { symbol: string; name: string }> = {
+  삼성전자: { symbol: '005930.KS', name: '삼성전자' },
+  삼전: { symbol: '005930.KS', name: '삼성전자' },
+  삼성전자우: { symbol: '005935.KS', name: '삼성전자우' },
+  sk하이닉스: { symbol: '000660.KS', name: 'SK하이닉스' },
+  하이닉스: { symbol: '000660.KS', name: 'SK하이닉스' },
+  현대차: { symbol: '005380.KS', name: '현대차' },
+  현대자동차: { symbol: '005380.KS', name: '현대차' },
+  기아: { symbol: '000270.KS', name: '기아' },
+  네이버: { symbol: '035420.KS', name: 'NAVER' },
+  카카오: { symbol: '035720.KS', name: '카카오' },
+  lg에너지솔루션: { symbol: '373220.KS', name: 'LG에너지솔루션' },
+  셀트리온: { symbol: '068270.KS', name: '셀트리온' },
+  삼성바이오로직스: { symbol: '207940.KS', name: '삼성바이오로직스' },
+  포스코홀딩스: { symbol: '005490.KS', name: 'POSCO홀딩스' },
+  kb금융: { symbol: '105560.KS', name: 'KB금융' },
+  신한지주: { symbol: '055550.KS', name: '신한지주' },
+  삼성sdi: { symbol: '006400.KS', name: '삼성SDI' },
+  lg화학: { symbol: '051910.KS', name: 'LG화학' },
+  lg전자: { symbol: '066570.KS', name: 'LG전자' },
+  현대모비스: { symbol: '012330.KS', name: '현대모비스' },
+  한화에어로스페이스: { symbol: '012450.KS', name: '한화에어로스페이스' },
+  두산에너빌리티: { symbol: '034020.KS', name: '두산에너빌리티' },
+  에코프로: { symbol: '086520.KQ', name: '에코프로' },
+  에코프로비엠: { symbol: '247540.KQ', name: '에코프로비엠' },
+  알테오젠: { symbol: '196170.KQ', name: '알테오젠' },
+  삼성물산: { symbol: '028260.KS', name: '삼성물산' },
+  크래프톤: { symbol: '259960.KS', name: '크래프톤' },
+  하이브: { symbol: '352820.KS', name: '하이브' },
+  애플: { symbol: 'AAPL', name: '애플' },
+  테슬라: { symbol: 'TSLA', name: '테슬라' },
+  엔비디아: { symbol: 'NVDA', name: '엔비디아' },
+  마이크로소프트: { symbol: 'MSFT', name: '마이크로소프트' },
+  마소: { symbol: 'MSFT', name: '마이크로소프트' },
+  구글: { symbol: 'GOOGL', name: '구글 (알파벳)' },
+  알파벳: { symbol: 'GOOGL', name: '구글 (알파벳)' },
+  아마존: { symbol: 'AMZN', name: '아마존' },
+  메타: { symbol: 'META', name: '메타' },
+  넷플릭스: { symbol: 'NFLX', name: '넷플릭스' },
+  브로드컴: { symbol: 'AVGO', name: '브로드컴' },
+  팔란티어: { symbol: 'PLTR', name: '팔란티어' },
+  amd: { symbol: 'AMD', name: 'AMD' },
+  인텔: { symbol: 'INTC', name: '인텔' },
+  tsmc: { symbol: 'TSM', name: 'TSMC' },
+  아이온큐: { symbol: 'IONQ', name: '아이온큐' },
+  슈드: { symbol: 'SCHD', name: 'SCHD ETF' },
+  qqq: { symbol: 'QQQ', name: 'QQQ ETF' },
+  spy: { symbol: 'SPY', name: 'SPY ETF' },
+  voo: { symbol: 'VOO', name: 'VOO ETF' },
+  코스피: { symbol: '^KS11', name: '코스피' },
+  코스닥: { symbol: '^KQ11', name: '코스닥' },
+  나스닥: { symbol: '^IXIC', name: '나스닥' },
+  환율: { symbol: 'KRW=X', name: '원/달러 환율' },
+  비트코인: { symbol: 'BTC-USD', name: '비트코인' },
+}
+
+async function fetchYahooQuote(symbol: string, displayName?: string) {
+  try {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        Accept: 'application/json',
+      },
+    })
+    if (!res.ok) return null
+    const data = await res.json()
+    const result = data?.chart?.result?.[0]
+    const meta = result?.meta
+    if (!meta || meta.regularMarketPrice == null) return null
+
+    const price = Number(meta.regularMarketPrice)
+    const closes: number[] = (result?.indicators?.quote?.[0]?.close || []).filter(
+      (v: unknown) => typeof v === 'number' && !isNaN(v)
+    )
+    const prevClose = Number(
+      meta.chartPreviousClose ??
+        meta.previousClose ??
+        (closes.length >= 2 ? closes[closes.length - 2] : price)
+    )
+    const change = price - prevClose
+    const changePct = prevClose ? (change / prevClose) * 100 : 0
+
+    return {
+      symbol: meta.symbol || symbol,
+      name: displayName || meta.shortName || meta.longName || symbol,
+      price,
+      prev_close: prevClose,
+      change,
+      change_pct: Number(changePct.toFixed(2)),
+      currency: meta.currency || 'USD',
+      day_high: meta.regularMarketDayHigh != null ? Number(meta.regularMarketDayHigh) : null,
+      day_low: meta.regularMarketDayLow != null ? Number(meta.regularMarketDayLow) : null,
+    }
+  } catch (err) {
+    console.warn('Yahoo quote failed:', symbol, err)
+    return null
+  }
+}
+
+async function resolveStockSymbol(rawQuery: string): Promise<{ symbol: string; name: string } | null> {
+  const q = rawQuery.trim()
+  if (!q) return null
+
+  const normalized = q.toLowerCase().replace(/\s+/g, '')
+  if (KOREAN_STOCK_MAP[normalized]) return KOREAN_STOCK_MAP[normalized]
+
+  if (/^\d{6}$/.test(q)) {
+    const ks = await fetchYahooQuote(`${q}.KS`)
+    if (ks) return { symbol: `${q}.KS`, name: ks.name }
+    const kq = await fetchYahooQuote(`${q}.KQ`)
+    if (kq) return { symbol: `${q}.KQ`, name: kq.name }
+    return null
+  }
+
+  if (/^[A-Za-z0-9^.=_-]+$/.test(q)) {
+    const direct = await fetchYahooQuote(q.toUpperCase())
+    if (direct) return { symbol: direct.symbol, name: direct.name }
+  }
+
+  try {
+    const searchUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=5&newsCount=0`
+    const res = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: 'application/json',
+      },
+    })
+    if (res.ok) {
+      const data = await res.json()
+      const first = (data?.quotes || []).find(
+        (item: { symbol?: string; quoteType?: string }) =>
+          item?.symbol && ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY', 'CURRENCY'].includes(item.quoteType || '')
+      )
+      if (first?.symbol) {
+        return {
+          symbol: first.symbol,
+          name: first.shortname || first.longname || first.symbol,
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Yahoo search failed:', q, err)
+  }
+
+  return null
+}
+
+async function fetchStockNews(name: string, symbol: string) {
+  const cleanName = name.replace(/\([^)]*\)/g, '').trim() || symbol
+  const searchQuery = `${cleanName} 주가 OR 실적`
+  const feedUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(searchQuery)}&hl=ko&gl=KR&ceid=KR:ko`
+  const items: Array<{ title: string; link: string; source: string; pub_date: string }> = []
+  const seen = new Set<string>()
+
+  try {
+    const res = await fetch(feedUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SecretaryBot/1.0)' },
+    })
+    if (!res.ok) return items
+    const xml = await res.text()
+    const itemRegex = /<item>([\s\S]*?)<\/item>/g
+    let match: RegExpExecArray | null
+    while ((match = itemRegex.exec(xml)) !== null && items.length < 3) {
+      const block = match[1]
+      const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/)
+      const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/)
+      const sourceMatch = block.match(/<source[^>]*>([\s\S]*?)<\/source>/)
+      const pubMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)
+      const rawTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]) : ''
+      const source = sourceMatch ? decodeHtmlEntities(sourceMatch[1]) : '관련뉴스'
+      // Google News RSS 제목 끝의 " - 언론사명" 중복 제거
+      const title = rawTitle.replace(/\s*-\s*[^-]+$/, '').trim() || rawTitle
+      const link = linkMatch ? decodeHtmlEntities(linkMatch[1]) : ''
+      let pubDate = ''
+      if (pubMatch) {
+        const dt = new Date(decodeHtmlEntities(pubMatch[1]))
+        if (!isNaN(dt.getTime())) {
+          const kst = new Date(dt.getTime() + 9 * 60 * 60 * 1000)
+          pubDate = `${kst.getUTCMonth() + 1}/${kst.getUTCDate()}`
+        }
+      }
+      if (title && !seen.has(title)) {
+        seen.add(title)
+        items.push({ title, link, source, pub_date: pubDate })
+      }
+    }
+  } catch (err) {
+    console.warn('Stock news RSS failed:', cleanName, err)
+  }
+
+  return items
+}
+
+async function buildSingleStockSnapshot(row: { id?: string; symbol: string; name: string }) {
+  const [quote, news] = await Promise.all([
+    fetchYahooQuote(row.symbol, row.name),
+    fetchStockNews(row.name, row.symbol),
+  ])
+  return {
+    id: row.id || row.symbol,
+    symbol: row.symbol,
+    name: row.name,
+    price: quote?.price ?? null,
+    prev_close: quote?.prev_close ?? null,
+    change: quote?.change ?? null,
+    change_pct: quote?.change_pct ?? null,
+    currency: quote?.currency || (row.symbol.endsWith('.KS') || row.symbol.endsWith('.KQ') ? 'KRW' : 'USD'),
+    day_high: quote?.day_high ?? null,
+    day_low: quote?.day_low ?? null,
+    news,
+    updated_at: new Date().toISOString(),
+  }
+}
+
+async function collectWatchlistSnapshots(supabaseUrl: string, dbHeaders: Record<string, string>) {
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/secretary_watchlist?order=sort_order.asc,created_at.asc&select=id,symbol,name`,
+      { headers: dbHeaders }
+    )
+    if (!res.ok) return []
+    const rows = await res.json()
+    if (!Array.isArray(rows) || rows.length === 0) return []
+    return await Promise.all(rows.map((r) => buildSingleStockSnapshot(r)))
+  } catch (err) {
+    console.warn('collectWatchlistSnapshots failed:', err)
+    return []
+  }
+}
+
+async function patchBriefingWatchlist(
+  supabaseUrl: string,
+  dbHeaders: Record<string, string>,
+  targetDate: string,
+  watchlist: unknown[]
+) {
+  try {
+    const getRes = await fetch(
+      `${supabaseUrl}/rest/v1/secretary_briefings?briefing_date=eq.${targetDate}&select=economy_json`,
+      { headers: dbHeaders }
+    )
+    if (!getRes.ok) return
+    const rows = await getRes.json()
+    if (!Array.isArray(rows) || rows.length === 0) return
+    const currentEconomy = rows[0]?.economy_json || {}
+    await fetch(`${supabaseUrl}/rest/v1/secretary_briefings?briefing_date=eq.${targetDate}`, {
+      method: 'PATCH',
+      headers: dbHeaders,
+      body: JSON.stringify({
+        economy_json: {
+          ...currentEconomy,
+          watchlist,
+          watchlist_updated_at: new Date().toISOString(),
+        },
+      }),
+    })
+  } catch (err) {
+    console.warn('patchBriefingWatchlist failed:', err)
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: CORS_HEADERS })
@@ -217,6 +482,62 @@ Deno.serve(async (req) => {
       apikey: serviceRoleKey,
       Authorization: `Bearer ${serviceRoleKey}`,
       'Content-Type': 'application/json',
+    }
+
+    // --------------------------------------------------------
+    // Action A: 관심종목 추가 (종목명/티커 해석 -> DB 저장 -> 시세 & 뉴스 즉시 조회)
+    // --------------------------------------------------------
+    if (body?.action === 'add_watchlist') {
+      const query = String(body?.query || '').trim()
+      if (!query) {
+        return jsonResponse({ error: '추가할 종목명 또는 티커를 입력해 주세요.' }, 400)
+      }
+      const resolved = await resolveStockSymbol(query)
+      if (!resolved) {
+        return jsonResponse(
+          { error: `'${query}' 종목을 찾지 못했습니다. (예: 삼성전자, SK하이닉스, TSLA, NVDA, 005930)` },
+          404
+        )
+      }
+
+      const saveRes = await fetch(`${supabaseUrl}/rest/v1/secretary_watchlist?on_conflict=symbol`, {
+        method: 'POST',
+        headers: {
+          ...dbHeaders,
+          Prefer: 'resolution=merge-duplicates,return=representation',
+        },
+        body: JSON.stringify([{ symbol: resolved.symbol, name: resolved.name }]),
+      })
+      if (!saveRes.ok) {
+        const errText = await saveRes.text().catch(() => '')
+        return jsonResponse(
+          { error: `관심종목 저장 실패 (secretary_watchlist 테이블 생성 여부를 확인하세요): ${errText}` },
+          500
+        )
+      }
+      const savedRows = await saveRes.json()
+      const savedRow = savedRows?.[0] || resolved
+      const allSnapshots = await collectWatchlistSnapshots(supabaseUrl, dbHeaders)
+      await patchBriefingWatchlist(supabaseUrl, dbHeaders, targetDate, allSnapshots)
+      return jsonResponse({
+        ok: true,
+        added: savedRow,
+        watchlist: allSnapshots,
+        watchlist_updated_at: new Date().toISOString(),
+      })
+    }
+
+    // --------------------------------------------------------
+    // Action B: 관심종목 시세 & 최근 관련뉴스만 빠르게 새로고침 (Gemini 미호출)
+    // --------------------------------------------------------
+    if (body?.action === 'refresh_watchlist') {
+      const allSnapshots = await collectWatchlistSnapshots(supabaseUrl, dbHeaders)
+      await patchBriefingWatchlist(supabaseUrl, dbHeaders, targetDate, allSnapshots)
+      return jsonResponse({
+        ok: true,
+        watchlist: allSnapshots,
+        watchlist_updated_at: new Date().toISOString(),
+      })
     }
 
     // 0. 캐시 조회 (force=false 이고 오늘자 브리핑이 이미 있으면 즉시 반환)
@@ -240,10 +561,11 @@ Deno.serve(async (req) => {
       )
     }
 
-    // 1. 날씨, 경제 RSS, 오늘 식단, 오늘 일정을 병렬 수집
-    const [weather, headlines, mealRes, schedRes] = await Promise.all([
+    // 1. 날씨, 경제 RSS, 관심종목(시세+뉴스), 오늘 식단, 오늘 일정을 병렬 수집
+    const [weather, headlines, watchlistSnapshots, mealRes, schedRes] = await Promise.all([
       fetchAsanWeather(),
       fetchEconomyHeadlines(),
+      collectWatchlistSnapshots(supabaseUrl, dbHeaders),
       fetch(`${supabaseUrl}/rest/v1/secretary_meals?meal_date=eq.${targetDate}&select=*`, {
         headers: dbHeaders,
       }),
@@ -400,6 +722,8 @@ ${headlines.length > 0 ? headlines.map((h, i) => `${i + 1}. [${h.source}] ${h.ti
     const economyJson = {
       summary_bullets: Array.isArray(aiBriefing.economy_summary) ? aiBriefing.economy_summary : [],
       headlines,
+      watchlist: watchlistSnapshots,
+      watchlist_updated_at: new Date().toISOString(),
     }
 
     const rowPayload = {

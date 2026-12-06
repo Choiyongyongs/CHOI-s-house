@@ -308,3 +308,71 @@ export async function uploadAndParseDaycareScheduleFile(file, yearMonth) {
   }
   return payload
 }
+
+// ============================================================
+// 4. 관심 주식 종목 관리 & 시세·관련뉴스 조회 (secretary_watchlist)
+// ============================================================
+
+export async function fetchWatchlistItems() {
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/secretary_watchlist?order=sort_order.asc,created_at.asc&select=id,symbol,name,sort_order`,
+      {
+        method: 'GET',
+        headers: getHeaders(),
+      }
+    )
+    if (!res.ok) return []
+    const rows = await res.json()
+    return Array.isArray(rows) ? rows : []
+  } catch {
+    return []
+  }
+}
+
+export async function addWatchlistViaEdge(query, dateStr) {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/secretary-briefing`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify({
+      action: 'add_watchlist',
+      query: String(query || '').trim(),
+      date: dateStr,
+    }),
+  })
+  const payload = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(payload?.error || `관심종목 추가 실패 (${res.status})`)
+  }
+  return payload
+}
+
+export async function refreshWatchlistViaEdge(dateStr) {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/secretary-briefing`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify({
+      action: 'refresh_watchlist',
+      date: dateStr,
+    }),
+  })
+  const payload = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(payload?.error || `관심종목 시세·뉴스 조회 실패 (${res.status})`)
+  }
+  return payload
+}
+
+export async function deleteWatchlistItem(symbol) {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/secretary_watchlist?symbol=eq.${encodeURIComponent(symbol)}`,
+    {
+      method: 'DELETE',
+      headers: getHeaders(),
+    }
+  )
+  if (!res.ok) {
+    throw new Error(`관심종목 삭제 실패 (${res.status})`)
+  }
+  return true
+}
