@@ -40,6 +40,7 @@ export default function ScheduleCard({
   dragHandlers,
   tripCurrency = 'KRW',
   onEdit,
+  onViewDetail,
   onAddAlternative,
   onSwapAlternative,
   stayInfo = null, // 다음 일정과 이동시간 기반 자동 계산된 체류 가능 정보
@@ -312,12 +313,56 @@ export default function ScheduleCard({
               </p>
             )}
 
-            {/* 3) 아래에 메모 띄워주고 */}
+            {/* 3) 아래에 메모 띄워주고 (선택된 상태에서 메모를 한 번 더 클릭하면 읽기 전용 상세 모달 열기) */}
             {displayTarget.memo || displayTarget.note ? (
-              <p className="mt-1.5 flex items-start gap-1 text-xs leading-relaxed text-slate-500">
-                <StickyNote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                <span className="line-clamp-2">{displayTarget.memo || displayTarget.note}</span>
-              </p>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  if (selected || activeAlt) {
+                    e.stopPropagation()
+                    onViewDetail?.(displayTarget, activeAlt ? null : stayInfo)
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && (selected || activeAlt)) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    onViewDetail?.(displayTarget, activeAlt ? null : stayInfo)
+                  }
+                }}
+                className={`mt-1.5 flex items-start gap-1 rounded-lg text-xs leading-relaxed transition ${
+                  selected || activeAlt
+                    ? 'bg-amber-50/80 hover:bg-amber-100/70 px-2 py-1.5 -mx-1 ring-1 ring-amber-200/80 text-slate-700 cursor-pointer'
+                    : 'text-slate-500'
+                }`}
+                title={selected || activeAlt ? '클릭하여 일정 전체 내용 보기' : undefined}
+              >
+                <StickyNote
+                  className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                    selected || activeAlt ? 'text-amber-600' : 'text-slate-400'
+                  }`}
+                />
+                <span className="line-clamp-2 flex-1">{displayTarget.memo || displayTarget.note}</span>
+                {(selected || activeAlt) && (
+                  <span className="shrink-0 self-center rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-700 ring-1 ring-amber-200/80">
+                    전체보기
+                  </span>
+                )}
+              </div>
+            ) : (selected || activeAlt) && onViewDetail ? (
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onViewDetail?.(displayTarget, activeAlt ? null : stayInfo)
+                }}
+                className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-slate-100/90 hover:bg-indigo-50 px-2 py-1 text-[11px] font-bold text-slate-600 hover:text-indigo-700 transition cursor-pointer"
+              >
+                <StickyNote className="h-3 w-3 text-slate-400" />
+                <span>일정 상세보기</span>
+              </div>
             ) : null}
           </div>
 

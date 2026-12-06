@@ -32,6 +32,7 @@ import MapView from './components/MapView'
 import ScheduleCard, { CategoryBadge } from './components/ScheduleCard'
 import TransitConnector from './components/TransitConnector'
 import AddScheduleModal from './components/AddScheduleModal'
+import ScheduleDetailModal from './components/ScheduleDetailModal'
 import BudgetView from './components/BudgetView'
 import FinalSettlementView from './components/FinalSettlementView'
 import PackingListView from './components/PackingListView'
@@ -217,6 +218,7 @@ export default function App() {
   const [isTimelineCollapsed, setIsTimelineCollapsed] = useState(false) // PC 가로 접기 상태
   const [isMobileMapModalOpen, setIsMobileMapModalOpen] = useState(false) // 모바일 지도 크게보기 모달
   const [isMobileModalListOpen, setIsMobileModalListOpen] = useState(true) // 모바일 지도 모달 내 일정목록 접기/펼치기 상태
+  const [detailView, setDetailView] = useState(null) // 일정 상세 보기 모달 ({ item, stayInfo })
   const mapRef = useRef(null)
   const isSupabaseHydratedRef = useRef(false)
   const lastAutoDayTripIdRef = useRef(null)
@@ -1584,6 +1586,9 @@ export default function App() {
                               dragHandlers={isReadOnly ? {} : dragHandlers(item.id, idx)}
                               tripCurrency={currentTrip?.currency || 'KRW'}
                               onEdit={handleOpenEdit}
+                              onViewDetail={(targetItem, targetStayInfo) =>
+                                setDetailView({ item: targetItem, stayInfo: targetStayInfo })
+                              }
                               onAddAlternative={() => handleOpenAddAlternative(item)}
                               onSwapAlternative={(altId) => swapMainAndAlt(item.id, altId)}
                               stayInfo={stayInfo}
@@ -1855,6 +1860,18 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* 일정 상세 보기 모달 (읽기 전용 뷰어) */}
+      <ScheduleDetailModal
+        item={detailView?.item || null}
+        stayInfo={detailView?.stayInfo || null}
+        startDate={startDate}
+        tripCurrency={currentTrip?.currency || 'KRW'}
+        exchangeRate={Number(currentTrip?.exchangeRate) || 1}
+        readOnly={isReadOnly}
+        onClose={() => setDetailView(null)}
+        onEdit={handleOpenEdit}
+      />
     </div>
   )
 }
