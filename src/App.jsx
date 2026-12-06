@@ -1540,14 +1540,19 @@ export default function App() {
 
                         return (
                           <Fragment key={item.id}>
-                            {idx > 0 && dayItems[idx - 1]?.showOnMap && item?.showOnMap && (() => {
-                              const prevWithCoord = [...dayItems.slice(0, idx)].reverse().find((x) => x.lat && x.lng)
+                            {idx > 0 && item?.showOnMap && (() => {
+                              // 숨김(지도 미표시) 일정은 건너뛰고, 앞의 가장 가까운 지도 표시 일정에서 현재 일정으로 길찾기 연결
+                              const prevVisibleItem = [...dayItems.slice(0, idx)].reverse().find((x) => x.showOnMap)
+                              if (!prevVisibleItem) return null
+                              const prevWithCoord = [...dayItems.slice(0, idx)]
+                                .reverse()
+                                .find((x) => x.showOnMap && x.lat && x.lng)
                               const effectiveFrom = {
-                                ...dayItems[idx - 1],
-                                lat: dayItems[idx - 1].lat || prevWithCoord?.lat || 0,
-                                lng: dayItems[idx - 1].lng || prevWithCoord?.lng || 0,
+                                ...prevVisibleItem,
+                                lat: prevVisibleItem.lat || prevWithCoord?.lat || 0,
+                                lng: prevVisibleItem.lng || prevWithCoord?.lng || 0,
                               }
-                              const nextWithCoord = dayItems.slice(idx).find((x) => x.lat && x.lng)
+                              const nextWithCoord = dayItems.slice(idx).find((x) => x.showOnMap && x.lat && x.lng)
                               const effectiveTo = {
                                 ...item,
                                 lat: item.lat || nextWithCoord?.lat || 0,
