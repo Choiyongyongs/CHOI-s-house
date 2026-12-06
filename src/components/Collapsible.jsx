@@ -45,7 +45,11 @@ export default function Collapsible({
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[15px] font-bold text-slate-900">{title}</span>
-            {summary && <span className="block truncate text-xs text-slate-500">{summary}</span>}
+            {summary && (
+              <span className="block text-xs text-slate-500 leading-snug break-keep">
+                {summary}
+              </span>
+            )}
           </span>
           <ChevronDown className={`h-5 w-5 shrink-0 text-slate-400 transition-transform duration-300 ${open ? 'rotate-180' : ''}`} />
         </button>

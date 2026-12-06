@@ -413,7 +413,60 @@ export default function App() {
     [items, day, timeToMinutes]
   )
 
-  // 선택된 본 일정 (타임라인에서 선택된 일정 또는 첫 번째 본 일정)
+  // 현재 일차(dayItems)의 통화별(원화 / 외화 분리) 실제·예상 지출 합계
+  const currentDayCurrencyTotals = useMemo(() => {
+    const map = new Map()
+    const defaultCur = currentTrip?.currency || 'KRW'
+    dayItems.forEach((i) => {
+      if (i.isSkipped) return
+      const cur = i.currency || defaultCur
+      const entry = map.get(cur) || { actual: 0, expected: 0 }
+      entry.expected += Number(i.expense) || 0
+      if (i.actualExpense !== undefined && i.actualExpense !== null && i.actualExpense !== '') {
+        entry.actual += Number(i.actualExpense) || 0
+      }
+      map.set(cur, entry)
+    })
+
+    const krw = map.get('KRW') || { actual: 0, expected: 0 }
+    const foreign = Array.from(map.entries())
+      .filter(([code, vals]) => code !== 'KRW' && (vals.actual > 0 || vals.expected > 0))
+      .map(([code, vals]) => ({ code, ...vals }))
+
+    return { krw, foreign }
+  }, [dayItems, currentTrip?.currency])
+
+  // 일정 타임라인 헤더 요약 (원화와 외화가 함께 있으면 외화는 따로 계산해 표시)
+  const timelineSummary = useMemo(() => {
+    const { krw, foreign } = currentDayCurrencyTotals
+    const hasKrw = krw.actual > 0 || krw.expected > 0
+
+    // 외화가 없는 경우 (기존 표시 유지)
+    if (foreign.length === 0) {
+      return `${dayItems.length}개 일정 · 실제 ${won(krw.actual)} / 예상 ${won(krw.expected)}`
+    }
+
+    const foreignText = foreign
+      .map((f) => `실제 ${formatMoney(f.actual, f.code)} / 예상 ${formatMoney(f.expected, f.code)}`)
+      .join(' · ')
+
+    // 원화 없이 외화만 있는 경우
+    if (!hasKrw) {
+      return `${dayItems.length}개 일정 · ${foreignText}`
+    }
+
+    // 원화 + 외화가 모두 있는 경우: 원화와 외화를 각각 분리해 표시
+    return (
+      <span className="flex flex-col gap-0.5 mt-0.5">
+        <span>
+          {dayItems.length}개 일정 · 원화 실제 {won(krw.actual)} / 예상 {won(krw.expected)}
+        </span>
+        <span className="text-indigo-600 font-semibold">
+          외화 {foreignText}
+        </span>
+      </span>
+    )
+  }, [currentDayCurrencyTotals, dayItems.length])
   const selectedMainItem = useMemo(() => {
     if (selectedId) {
       const found = items.find((i) => i.id === selectedId)
@@ -1492,7 +1545,7 @@ export default function App() {
                 className={`lg:sticky lg:top-[174px] ${isTimelineCollapsed ? 'lg:hidden' : ''}`}
                 title="일정 타임라인"
                 icon={ListTodo}
-                summary={`${dayItems.length}개 일정 · 실제 ${won(dayActualTotals[day])} / 예상 ${won(dayTotals[day])}`}
+                summary={timelineSummary}
                 actions={
                   <div className="flex items-center gap-1.5">
                     {/* PC에서 타임라인을 가로로 접어 지도 영역을 극대화하는 화살표 버튼 */}
