@@ -40,9 +40,28 @@ function InteractiveDynamicMap({ points = [], selectedId, onSelect, label = '카
       attributionControl: false,
     })
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-    }).addTo(map)
+    // OpenStreetMap 공식 타일 서버는 no-referrer / GitHub Pages 요청을 403 차단하므로
+    // 무료·고해상도 CARTO Voyager 타일 사용 (오류 시 ArcGIS World Street Map 자동 폴백)
+    let switchedToFallback = false
+    const primaryTile = L.tileLayer(
+      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+      {
+        subdomains: 'abcd',
+        maxZoom: 20,
+      }
+    )
+    primaryTile.on('tileerror', () => {
+      if (switchedToFallback) return
+      switchedToFallback = true
+      map.removeLayer(primaryTile)
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        {
+          maxZoom: 19,
+        }
+      ).addTo(map)
+    })
+    primaryTile.addTo(map)
 
     const layerGroup = L.layerGroup().addTo(map)
     layerGroupRef.current = layerGroup
