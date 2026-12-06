@@ -14,10 +14,11 @@ const esc = (s) =>
 /**
  * 1. 인터랙티브 동적 지도 (Leaflet + OpenStreetMap 기반 - 키 미등록/폴백용)
  */
-function InteractiveDynamicMap({ points = [], selectedId, onSelect, label = '카카오지도', isExpanded = false, className = '' }) {
+function InteractiveDynamicMap({ points = [], selectedId, onSelect, label, isExpanded = false, className = '' }) {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const layerGroupRef = useRef(null)
+  const [tileSource, setTileSource] = useState('무료지도 (CARTO)')
 
   useEffect(() => {
     if (mapRef.current) {
@@ -53,6 +54,7 @@ function InteractiveDynamicMap({ points = [], selectedId, onSelect, label = '카
     primaryTile.on('tileerror', () => {
       if (switchedToFallback) return
       switchedToFallback = true
+      setTileSource('무료지도 (ArcGIS)')
       map.removeLayer(primaryTile)
       L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
@@ -235,9 +237,9 @@ function InteractiveDynamicMap({ points = [], selectedId, onSelect, label = '카
         </button>
       </div>
 
-      {/* 좌측 하단 뱃지 */}
-      <span className="absolute bottom-2.5 left-3 z-10 rounded-full px-2.5 py-1 text-[11px] font-bold text-white shadow backdrop-blur bg-amber-500">
-        {label}
+      {/* 좌측 하단 뱃지 (무료 대체 지도임을 명확히 표시) */}
+      <span className="absolute bottom-2.5 left-3 z-10 rounded-full px-2.5 py-1 text-[11px] font-bold text-white shadow backdrop-blur bg-slate-700/90">
+        {label || tileSource}
       </span>
     </div>
   )
@@ -451,7 +453,6 @@ function KakaoSdkMapView({ points = [], selectedId, onSelect, kakaoJsKey, isExpa
         points={points}
         selectedId={selectedId}
         onSelect={onSelect}
-        label="카카오지도"
         isExpanded={isExpanded}
         className={className}
       />
@@ -671,7 +672,6 @@ function GoogleSdkMapView({ points = [], selectedId, onSelect, isExpanded = fals
         points={points}
         selectedId={selectedId}
         onSelect={onSelect}
-        label="구글맵"
         isExpanded={isExpanded}
         className={className}
       />
@@ -725,7 +725,6 @@ export default function MapView({
         points={points}
         selectedId={selectedId}
         onSelect={onSelect}
-        label="카카오지도"
         isExpanded={isExpanded}
         className={className}
       />
