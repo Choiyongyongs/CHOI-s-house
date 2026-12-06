@@ -269,9 +269,34 @@ export default function ScheduleCard({
                 </span>
               )}
               {!activeAlt && !item.showOnMap && (
-                <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                <span
+                  className={`${
+                    !readOnly ? 'sm:hidden ' : ''
+                  }rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-semibold text-slate-500`}
+                >
                   지도 미표시
                 </span>
+              )}
+
+              {/* PC 전용: 카테고리 표시 오른쪽 위 지도 표시/숨김 토글 버튼 */}
+              {!activeAlt && !readOnly && (
+                <button
+                  type="button"
+                  id={`card-map-toggle-pc-${item.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onToggleMap(item.id)
+                  }}
+                  className={`hidden sm:inline-flex ml-auto shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 transition active:scale-95 ${
+                    item.showOnMap
+                      ? 'bg-indigo-50 text-indigo-600 ring-indigo-200 hover:bg-indigo-100'
+                      : 'bg-slate-100 text-slate-500 ring-slate-200 hover:bg-slate-200/80'
+                  }`}
+                  title={item.showOnMap ? '지도에서 숨기기' : '지도에 표시하기'}
+                >
+                  {item.showOnMap ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                  <span>{item.showOnMap ? '표시' : '숨김'}</span>
+                </button>
               )}
             </div>
 
@@ -619,13 +644,13 @@ export default function ScheduleCard({
                 <button
                   id={`card-map-toggle-${item.id}`}
                   onClick={() => onToggleMap(item.id)}
-                  className={`flex h-7 sm:h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition active:scale-95 ${
+                  className={`flex sm:hidden h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition active:scale-95 ${
                     item.showOnMap ? 'text-indigo-600 hover:bg-indigo-50' : 'text-slate-400 hover:bg-slate-100'
                   }`}
                   title={item.showOnMap ? '지도에서 숨기기' : '지도에 표시하기'}
                 >
-                  {item.showOnMap ? <Eye className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : <EyeOff className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
-                  {item.showOnMap ? '지도 표시' : '숨김'}
+                  {item.showOnMap ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                  {item.showOnMap ? '표시' : '숨김'}
                 </button>
 
                 {/* PC 화면(sm 이상)에서만 1열에 링크 표시 */}
