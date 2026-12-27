@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { X, Printer, Download, Sparkles, CheckSquare, Square, Wallet, CalendarDays, Luggage } from 'lucide-react'
-import { CATEGORIES, formatMoney, getCurrency, won } from '../data'
+import { X, Printer, Download, Sparkles, CheckSquare, Square, Wallet, CalendarDays, Luggage, BedDouble } from 'lucide-react'
+import { formatMoney, getCurrency, won } from '../data'
 
 const WEEK_KO = ['일', '월', '화', '수', '목', '금', '토']
 
@@ -82,16 +82,6 @@ function timeToMin(t) {
   return isNaN(h) ? 9999 : h * 60 + (isNaN(m) ? 0 : m)
 }
 
-function getItemAmount(item, mode) {
-  if (mode === 'actual') {
-    if (item.actualExpense !== undefined && item.actualExpense !== null && item.actualExpense !== '') {
-      return Number(item.actualExpense) || 0
-    }
-    return 0
-  }
-  return Number(item.expense) || 0
-}
-
 function toKrwAmount(amount, currencyCode, exchangeRate) {
   const num = Number(amount) || 0
   if (!currencyCode || currencyCode === 'KRW') return Math.round(num)
@@ -99,9 +89,17 @@ function toKrwAmount(amount, currencyCode, exchangeRate) {
   return Math.round(num * rate)
 }
 
+function summarizeMemoText(rawMemo, maxLines = 3) {
+  if (!rawMemo) return []
+  return String(rawMemo)
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[-•*]\s*/, '').trim())
+    .filter(Boolean)
+    .slice(0, maxLines)
+}
+
 // ============================================================
 // 고해상도 1장 PNG 이미지 내보내기 (HTML5 Canvas 직접 렌더링)
-// Tailwind v4 oklch / 외부 웹폰트 CORS 문제 없이 모바일·PC 100% 동작
 // ============================================================
 function drawRoundedRect(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h / 2)
@@ -149,31 +147,38 @@ function exportPosterAsPng({
   periodLabel,
   headcount,
   dayCount,
-  startDate,
   tripCurrency,
   exchangeRate,
-  expenseMode,
   daysData,
   expenseDays,
   grandTotalKrw,
   perPersonKrw,
   packingHighlights,
-  tripPoints,
-  checklistItems,
+  lodgingSummaries,
 }) {
   const W = 1400
   const PAD = 48
   const CONTENT_W = W - PAD * 2
   const FONT = '"Pretendard Variable", Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'
 
-  // 높이 사전 계산을 위해 측정용 캔버스 생성
   const measureCanvas = document.createElement('canvas')
   const mctx = measureCanvas.getContext('2d')
 
   // 1) 헤더 높이
   const headerH = 165
-  // 2) 상단 3개 카드 높이
-  const topCardH = 175
+
+  // 2) 상단 3개 카드 높이 (숙소 정보 줄 수에 따라 유동적으로 확장)
+  const lodgingFlatLines = []
+  if (lodgingSummaries.length === 0) {
+    lodgingFlatLines.push('등록된 숙박 일정이 없습니다.')
+  } else {
+    lodgingSummaries.slice(0, 3).forEach((l) => {
+      lodgingFlatLines.push(`🏨 [${l.day}일차${l.time ? ` ${l.time}` : ''}] ${l.title}`)
+      l.memoLines.slice(0, 2).forEach((ml) => lodgingFlatLines.push(`   · ${ml}`))
+    })
+  }
+  const topCardH = Math.max(185, 68 + Math.min(lodgingFlatLines.length, 7) * 20 + 18)
+
   // 3) 일차별 타임라인 행/열 계산 (최대 5열)
   const dayCols = Math.min(Math.max(dayCount, 1), 5)
   const dayRows = Math.ceil(daysData.length / dayCols)
@@ -185,7 +190,7 @@ function exportPosterAsPng({
     const slice = daysData.slice(r * dayCols, (r + 1) * dayCols)
     let maxH = 150
     for (const d of slice) {
-      let h = 66 // 헤더
+      let h = 66
       if (d.items.length === 0) {
         h += 40
       } else {
@@ -201,7 +206,7 @@ function exportPosterAsPng({
   }
   const timelineTotalH = dayRowHeights.reduce((s, h) => s + h, 0) + Math.max(0, dayRows - 1) * 14
 
-  // 4) 일차별 지출 내역 높이
+  // 4) 일차별 예상 지출 내역 높이
   const expCols = Math.min(Math.max(expenseDays.length, 1), 3)
   const expRows = expenseDays.length > 0 ? Math.ceil(expenseDays.length / expCols) : 0
   const expGap = 16
@@ -222,15 +227,6 @@ function exportPosterAsPng({
       ? 48 + expRowHeights.reduce((s, h) => s + h, 0) + Math.max(0, expRows - 1) * 14 + 54
       : 0
 
-  // 5) 예약 & 메모 체크리스트 높이
-  const chkCols = 3
-  const chkVisible = checklistItems.slice(0, 9)
-  const chkRows = chkVisible.length > 0 ? Math.ceil(chkVisible.length / chkCols) : 0
-  const chkGap = 14
-  const chkColW = (CONTENT_W - chkGap * (chkCols - 1)) / chkCols
-  const chkCardH = 98
-  const chkSectionH = chkVisible.length > 0 ? 48 + chkRows * chkCardH + Math.max(0, chkRows - 1) * 12 : 0
-
   const totalH =
     PAD +
     headerH +
@@ -239,7 +235,6 @@ function exportPosterAsPng({
     24 +
     timelineTotalH +
     (expSectionH > 0 ? 28 + expSectionH : 0) +
-    (chkSectionH > 0 ? 28 + chkSectionH : 0) +
     PAD
 
   const scale = 1.5
@@ -253,7 +248,7 @@ function exportPosterAsPng({
   ctx.fillStyle = '#fffdf9'
   ctx.fillRect(0, 0, W, totalH)
 
-  // 외곽 장식 테두리
+  // 외곽 테두리
   drawRoundedRect(ctx, 18, 18, W - 36, totalH - 36, 28)
   ctx.strokeStyle = '#e7e2d8'
   ctx.lineWidth = 2
@@ -273,7 +268,6 @@ function exportPosterAsPng({
   ctx.lineWidth = 1.5
   ctx.stroke()
 
-  // 좌/우 장식 이모지
   ctx.font = `44px ${FONT}`
   ctx.textAlign = 'left'
   ctx.fillText('🌴', PAD + 30, curY + 72)
@@ -285,21 +279,16 @@ function exportPosterAsPng({
   ctx.font = `30px ${FONT}`
   ctx.fillText('🧳', PAD + CONTENT_W - 92, curY + 95)
 
-  // 메인 타이틀
   ctx.textAlign = 'center'
   ctx.font = `900 44px ${FONT}`
   ctx.fillStyle = '#1e293b'
   ctx.fillText(`${tripTitle} 계획`, W / 2, curY + 68)
 
-  // 서브타이틀
   ctx.font = `700 16px ${FONT}`
   ctx.fillStyle = '#475569'
   ctx.fillText(subtitle, W / 2, curY + 104)
 
-  // 기간 · 인원 뱃지
-  const pillText = `${periodLabel}  ·  ${headcount}명  ·  ${
-    expenseMode === 'actual' ? '실제 지출 기준' : '예상 경비 기준'
-  }`
+  const pillText = `${periodLabel}  ·  총 ${headcount}명  ·  예상 경비 기준`
   ctx.font = `800 14px ${FONT}`
   const pillW = ctx.measureText(pillText).width + 36
   drawRoundedRect(ctx, W / 2 - pillW / 2, curY + 120, pillW, 30, 15)
@@ -325,7 +314,7 @@ function exportPosterAsPng({
       lines: [
         `📅 기간: ${periodLabel}`,
         `👥 인원: 총 ${headcount}명`,
-        `💰 총 ${expenseMode === 'actual' ? '실제' : '예상'}경비: ${won(grandTotalKrw)}`,
+        `💰 총 예상경비: ${won(grandTotalKrw)}`,
         `👤 1인당 약 ${won(perPersonKrw)}`,
         ...(tripCurrency !== 'KRW'
           ? [`💱 적용 환율: 1 ${tripCurrency} ≈ ${exchangeRate}원`]
@@ -339,15 +328,15 @@ function exportPosterAsPng({
       border: '#bfdbfe',
       lines:
         packingHighlights.length > 0
-          ? packingHighlights.slice(0, 5).map((p) => `${p.checked ? '☑' : '☐'} ${p.name}`)
+          ? packingHighlights.slice(0, 6).map((p) => `${p.checked ? '☑' : '☐'} ${p.name}`)
           : ['체크리스트에 준비물을 등록해 보세요.'],
     },
     {
-      title: '💖 여행 포인트',
+      title: '🏨 숙소 정보',
       bg: '#fff3f5',
       pill: '#f43f5e',
       border: '#fecdd3',
-      lines: tripPoints.slice(0, 5).map((pt) => `☑ ${pt}`),
+      lines: lodgingFlatLines.slice(0, 7),
     },
   ]
 
@@ -360,7 +349,6 @@ function exportPosterAsPng({
     ctx.lineWidth = 1.5
     ctx.stroke()
 
-    // 헤더 필
     drawRoundedRect(ctx, bx + 14, curY + 12, topColW - 28, 30, 15)
     ctx.fillStyle = box.pill
     ctx.fill()
@@ -370,11 +358,11 @@ function exportPosterAsPng({
     ctx.fillText(box.title, bx + topColW / 2, curY + 32)
 
     ctx.textAlign = 'left'
-    ctx.font = `600 13.5px ${FONT}`
+    ctx.font = `600 13px ${FONT}`
     ctx.fillStyle = '#334155'
     box.lines.forEach((ln, idx) => {
       const clipped = wrapTextLines(ctx, ln, topColW - 32, 1)[0] || ''
-      ctx.fillText(clipped, bx + 16, curY + 66 + idx * 21)
+      ctx.fillText(clipped, bx + 16, curY + 64 + idx * 20)
     })
   })
 
@@ -395,7 +383,6 @@ function exportPosterAsPng({
       ctx.lineWidth = 1.5
       ctx.stroke()
 
-      // 일차 헤더
       drawRoundedRect(ctx, x + 8, curY + 8, dayColW - 16, 46, 12)
       ctx.fillStyle = theme.hexHeader
       ctx.fill()
@@ -408,7 +395,6 @@ function exportPosterAsPng({
       ctx.fillStyle = '#64748b'
       ctx.fillText(d.dateShort || '', x + dayColW / 2, curY + 47)
 
-      // 일정 목록
       let iy = curY + 74
       ctx.textAlign = 'left'
       if (d.items.length === 0) {
@@ -434,17 +420,13 @@ function exportPosterAsPng({
     curY += rowH + 14
   }
 
-  // ---- 4. 각 일차별 지출 내역 ----
+  // ---- 4. 각 일차별 예상 지출 내역 ----
   if (expenseDays.length > 0) {
     curY += 14
     ctx.textAlign = 'left'
     ctx.font = `900 20px ${FONT}`
     ctx.fillStyle = '#1e293b'
-    ctx.fillText(
-      `💼 각 일차별 지출 내역 (${expenseMode === 'actual' ? '실제 지출 기준' : '예상 지출 기준'})`,
-      PAD,
-      curY + 24
-    )
+    ctx.fillText('💼 각 일차별 예상 지출 내역', PAD, curY + 24)
     curY += 42
 
     for (let r = 0; r < expRows; r++) {
@@ -461,7 +443,6 @@ function exportPosterAsPng({
         ctx.lineWidth = 1.5
         ctx.stroke()
 
-        // 일차 타이틀 바
         drawRoundedRect(ctx, x + 10, curY + 10, expColW - 20, 32, 10)
         ctx.fillStyle = theme.hexHeader
         ctx.fill()
@@ -470,7 +451,6 @@ function exportPosterAsPng({
         ctx.fillStyle = theme.hexAccent
         ctx.fillText(`${ed.day}일차 ${ed.dateShort ? `(${ed.dateShort})` : ''}`, x + expColW / 2, curY + 31)
 
-        // 항목 리스트
         let ey = curY + 62
         for (const it of ed.items.slice(0, 10)) {
           ctx.textAlign = 'left'
@@ -486,7 +466,6 @@ function exportPosterAsPng({
           ey += 22
         }
 
-        // 하단 합계
         const footerY = curY + rowH - 80
         ctx.strokeStyle = '#e2e8f0'
         ctx.lineWidth = 1
@@ -517,7 +496,6 @@ function exportPosterAsPng({
           ctx.fillText(won(ed.krwDirect), x + expColW - 14, sumY)
         }
 
-        // 총 한국 돈 하이라이트 바
         drawRoundedRect(ctx, x + 10, curY + rowH - 36, expColW - 20, 26, 8)
         ctx.fillStyle = theme.hexHeader
         ctx.fill()
@@ -529,7 +507,6 @@ function exportPosterAsPng({
       curY += rowH + 14
     }
 
-    // 전체 지출 합계 바
     drawRoundedRect(ctx, PAD, curY, CONTENT_W, 40, 12)
     ctx.fillStyle = '#eef2ff'
     ctx.fill()
@@ -540,50 +517,10 @@ function exportPosterAsPng({
     ctx.font = `900 16px ${FONT}`
     ctx.fillStyle = '#312e81'
     ctx.fillText(
-      `전체 총 ${expenseMode === 'actual' ? '실제' : '예상'} 경비: ${won(grandTotalKrw)}  (1인당 약 ${won(
-        perPersonKrw
-      )})`,
+      `전체 총 예상 경비: ${won(grandTotalKrw)}  (1인당 약 ${won(perPersonKrw)})`,
       W / 2,
       curY + 26
     )
-    curY += 54
-  }
-
-  // ---- 5. 예약 & 메모 체크리스트 ----
-  if (chkVisible.length > 0) {
-    curY += 14
-    ctx.textAlign = 'left'
-    ctx.font = `900 20px ${FONT}`
-    ctx.fillStyle = '#1e293b'
-    ctx.fillText('📋 예약 & 메모 체크리스트', PAD, curY + 24)
-    curY += 42
-
-    for (let r = 0; r < chkRows; r++) {
-      const slice = chkVisible.slice(r * chkCols, (r + 1) * chkCols)
-      slice.forEach((chk, cIdx) => {
-        const x = PAD + cIdx * (chkColW + chkGap)
-        drawRoundedRect(ctx, x, curY, chkColW, chkCardH, 14)
-        ctx.fillStyle = '#ffffff'
-        ctx.fill()
-        ctx.strokeStyle = '#e2e8f0'
-        ctx.lineWidth = 1.2
-        ctx.stroke()
-
-        ctx.textAlign = 'left'
-        ctx.font = `800 13.5px ${FONT}`
-        ctx.fillStyle = '#0f172a'
-        const titleStr = wrapTextLines(ctx, `☐ [${chk.day}일차] ${chk.title}`, chkColW - 24, 1)[0] || ''
-        ctx.fillText(titleStr, x + 12, curY + 26)
-
-        ctx.font = `500 12px ${FONT}`
-        ctx.fillStyle = '#475569'
-        const memoLines = wrapTextLines(ctx, chk.memo, chkColW - 24, 3)
-        memoLines.forEach((ln, lIdx) => {
-          ctx.fillText(ln, x + 14, curY + 48 + lIdx * 17)
-        })
-      })
-      curY += chkCardH + 12
-    }
   }
 
   const link = document.createElement('a')
@@ -600,7 +537,6 @@ export default function TripSummaryModal({
   startDate = '',
   headcount = 1,
 }) {
-  const [expenseMode, setExpenseMode] = useState('expected') // 'expected' | 'actual'
   const [showTimelineMemo, setShowTimelineMemo] = useState(false)
   const [customSubtitle, setCustomSubtitle] = useState('')
   const [savingPng, setSavingPng] = useState(false)
@@ -649,7 +585,7 @@ export default function TripSummaryModal({
     })
   }, [items, dayCount, startDate])
 
-  // 일차별 지출 내역 집계
+  // 일차별 예상 지출 내역 집계 (예상 지출 전용)
   const { expenseDays, grandTotalKrw, perPersonKrw } = useMemo(() => {
     let totalKrwAll = 0
     const list = []
@@ -661,7 +597,7 @@ export default function TripSummaryModal({
       let dayKrwTotal = 0
 
       d.items.forEach((it) => {
-        const amt = getItemAmount(it, expenseMode)
+        const amt = Number(it.expense) || 0
         if (amt <= 0) return
         const cur = it.currency || tripCurrency || 'KRW'
         const krwVal = toKrwAmount(amt, cur, exchangeRate)
@@ -697,7 +633,7 @@ export default function TripSummaryModal({
       grandTotalKrw: totalKrwAll,
       perPersonKrw: Math.round(totalKrwAll / safeHead),
     }
-  }, [daysData, expenseMode, tripCurrency, exchangeRate, headcount])
+  }, [daysData, tripCurrency, exchangeRate, headcount])
 
   // 필수 준비물 요약 (필수 카테고리 우선 + 미체크 우선)
   const packingHighlights = useMemo(() => {
@@ -710,39 +646,20 @@ export default function TripSummaryModal({
     return sorted.slice(0, 6)
   }, [packingList])
 
-  // 여행 포인트 자동 생성 (카테고리 분포 기반)
-  const tripPoints = useMemo(() => {
-    const activeMain = items.filter((i) => !i.isAlternative && !i.isSkipped)
-    const counts = {}
-    activeMain.forEach((i) => {
-      const k = i.category || 'etc'
-      counts[k] = (counts[k] || 0) + 1
-    })
-    const points = []
-    if (counts.sightseeing) points.push(`관광 · 핵심 명소 투어 (${counts.sightseeing}곳)`)
-    if (counts.food) points.push(`현지 맛집 · 카페 탐방 (${counts.food}곳)`)
-    if (counts.hotel) points.push(`숙소 · 여유로운 휴식 (${counts.hotel}건)`)
-    if (counts.shopping) points.push(`쇼핑 · 기념품 투어 (${counts.shopping}곳)`)
-    if (counts.transport) points.push(`항공 · 교통 이동 일정 (${counts.transport}건)`)
-    if (points.length === 0) points.push('일정 여유롭게 즐기며 추억 만들기')
-    return points
-  }, [items])
-
-  // 예약 & 메모 체크리스트 (메모나 링크가 등록된 정식 일정)
-  const checklistItems = useMemo(() => {
+  // 숙소 정보 요약 (카테고리가 숙박(lodging)인 일정들의 숙소명 + 체크인/체크아웃 등 메모 요약)
+  const lodgingSummaries = useMemo(() => {
     return daysData.flatMap((d) =>
       d.items
-        .filter((it) => {
-          const hasMemo = Boolean((it.memo || it.note || '').trim())
-          const hasLinks = Array.isArray(it.links) && it.links.some((l) => l?.url?.trim())
-          return hasMemo || hasLinks
-        })
+        .filter((it) => it.category === 'lodging' || it.category === 'hotel')
         .map((it) => ({
           id: it.id,
           day: d.day,
+          dateShort: d.dateShort,
+          time: it.time || '',
           title: it.title,
-          category: it.category,
-          memo: (it.memo || it.note || '').trim() || '참고 링크 확인',
+          placeName: it.placeName && it.placeName !== it.title ? it.placeName : '',
+          address: it.roadAddress || it.address || '',
+          memoLines: summarizeMemoText(it.memo || it.note, 3),
         }))
     )
   }, [daysData])
@@ -758,17 +675,14 @@ export default function TripSummaryModal({
         periodLabel,
         headcount,
         dayCount,
-        startDate,
         tripCurrency,
         exchangeRate,
-        expenseMode,
         daysData,
         expenseDays,
         grandTotalKrw,
         perPersonKrw,
         packingHighlights,
-        tripPoints,
-        checklistItems,
+        lodgingSummaries,
       })
     } finally {
       setTimeout(() => setSavingPng(false), 300)
@@ -806,28 +720,6 @@ export default function TripSummaryModal({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* 예상/실제 전환 */}
-          <div className="inline-flex rounded-xl bg-slate-800 p-0.5 text-[11px] font-bold">
-            <button
-              type="button"
-              onClick={() => setExpenseMode('expected')}
-              className={`rounded-lg px-2.5 py-1 transition ${
-                expenseMode === 'expected' ? 'bg-indigo-500 text-white' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              예상 지출
-            </button>
-            <button
-              type="button"
-              onClick={() => setExpenseMode('actual')}
-              className={`rounded-lg px-2.5 py-1 transition ${
-                expenseMode === 'actual' ? 'bg-indigo-500 text-white' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              실제 지출
-            </button>
-          </div>
-
           <button
             type="button"
             onClick={() => setShowTimelineMemo((v) => !v)}
@@ -917,13 +809,11 @@ export default function TripSummaryModal({
               <span className="text-slate-300">|</span>
               <span>총 {headcount}명</span>
               <span className="text-slate-300">|</span>
-              <span className="text-indigo-600">
-                {expenseMode === 'actual' ? '실제 지출 기준' : '예상 경비 기준'}
-              </span>
+              <span className="text-indigo-600">예상 경비 기준</span>
             </div>
           </header>
 
-          {/* 2. 상단 3개 파스텔 요약 카드 */}
+          {/* 2. 상단 3개 파스텔 요약 카드 (여행 한눈에 보기 / 필수 준비물 요약 / 숙소 정보) */}
           <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {/* 카드 1: 여행 한눈에 보기 */}
             <div className="rounded-2xl bg-[#f2fbf7] p-3.5 ring-1 ring-emerald-200/80 space-y-2.5">
@@ -938,9 +828,7 @@ export default function TripSummaryModal({
                   </span>
                 </li>
                 <li className="flex justify-between gap-2">
-                  <span className="text-slate-500">
-                    총 {expenseMode === 'actual' ? '실제' : '예상'} 경비
-                  </span>
+                  <span className="text-slate-500">총 예상 경비</span>
                   <span className="font-black text-emerald-700 tabular-nums">{won(grandTotalKrw)}</span>
                 </li>
                 <li className="flex justify-between gap-2">
@@ -965,7 +853,7 @@ export default function TripSummaryModal({
                 <span>필수 준비물 요약</span>
               </div>
               {packingHighlights.length > 0 ? (
-                <ul className="grid grid-cols-2 gap-x-2 gap-y-1 text-xs font-semibold text-slate-700">
+                <ul className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-xs font-semibold text-slate-700">
                   {packingHighlights.map((p) => (
                     <li key={p.id} className="flex items-center gap-1 min-w-0">
                       {p.checked ? (
@@ -986,19 +874,44 @@ export default function TripSummaryModal({
               )}
             </div>
 
-            {/* 카드 3: 여행 포인트 */}
+            {/* 카드 3: 숙소 정보 (숙박 카테고리 일정 + 체크인/체크아웃 메모 요약) */}
             <div className="rounded-2xl bg-[#fff3f5] p-3.5 ring-1 ring-rose-200/80 space-y-2.5">
-              <div className="rounded-full bg-rose-500 px-3 py-1 text-center text-xs font-black text-white shadow-2xs">
-                💖 여행 포인트
+              <div className="rounded-full bg-rose-500 px-3 py-1 text-center text-xs font-black text-white shadow-2xs flex items-center justify-center gap-1">
+                <BedDouble className="h-3.5 w-3.5" />
+                <span>숙소 정보</span>
               </div>
-              <ul className="space-y-1.5 text-xs font-semibold text-slate-700">
-                {tripPoints.map((pt, idx) => (
-                  <li key={idx} className="flex items-start gap-1.5">
-                    <span className="text-rose-500 font-black">✓</span>
-                    <span>{pt}</span>
-                  </li>
-                ))}
-              </ul>
+              {lodgingSummaries.length > 0 ? (
+                <div className="space-y-2 text-xs">
+                  {lodgingSummaries.map((l) => (
+                    <div
+                      key={l.id}
+                      className="rounded-xl bg-white/80 px-2.5 py-2 ring-1 ring-rose-100 space-y-1"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="shrink-0 rounded-md bg-rose-100 px-1.5 py-0.5 text-[10px] font-black text-rose-700">
+                          {l.day}일차{l.time ? ` ${l.time}` : ''}
+                        </span>
+                        <span className="truncate font-extrabold text-slate-900">{l.title}</span>
+                      </div>
+                      {l.memoLines.length > 0 ? (
+                        <ul className="space-y-0.5 pl-1 text-[11px] font-medium text-slate-600 leading-snug">
+                          {l.memoLines.map((line, idx) => (
+                            <li key={idx} className="truncate">
+                              • {line}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : l.address ? (
+                        <p className="pl-1 text-[11px] text-slate-500 truncate">{l.address}</p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 text-center py-3 leading-relaxed">
+                  일정에 &lsquo;숙박&rsquo; 카테고리로 숙소와 체크인·체크아웃 메모를 등록하면 여기에 자동 요약됩니다.
+                </p>
+              )}
             </div>
           </section>
 
@@ -1050,13 +963,13 @@ export default function TripSummaryModal({
             </div>
           </section>
 
-          {/* 4. 각 일차별 지출 내역 */}
+          {/* 4. 각 일차별 예상 지출 내역 */}
           {expenseDays.length > 0 && (
             <section className="space-y-2.5 pt-1">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="flex items-center gap-1.5 text-sm sm:text-base font-black text-slate-800">
                   <Wallet className="h-4 w-4 text-amber-600" />
-                  <span>각 일차별 지출 내역</span>
+                  <span>각 일차별 예상 지출 내역</span>
                 </h2>
                 <span className="text-[11px] font-bold text-slate-500">
                   총 {won(grandTotalKrw)} · 1인당 {won(perPersonKrw)}
@@ -1118,43 +1031,6 @@ export default function TripSummaryModal({
                           {ed.day}일차 총 한국 돈: {won(ed.totalKrw)}
                         </div>
                       </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* 5. 예약 & 메모 체크리스트 */}
-          {checklistItems.length > 0 && (
-            <section className="space-y-2.5 pt-1">
-              <h2 className="flex items-center gap-1.5 text-sm sm:text-base font-black text-slate-800">
-                <span>📋</span>
-                <span>예약 &amp; 주요 메모 체크리스트</span>
-              </h2>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 print:grid-cols-3">
-                {checklistItems.map((chk) => {
-                  const cat = CATEGORIES[chk.category] ?? CATEGORIES.etc
-                  return (
-                    <div
-                      key={chk.id}
-                      className="rounded-2xl bg-white p-3 ring-1 ring-slate-200/90 space-y-1"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <Square className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                        <span className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-black text-indigo-700">
-                          {chk.day}일차
-                        </span>
-                        <span className="truncate text-xs font-extrabold text-slate-900">
-                          {chk.title}
-                        </span>
-                        <span className="ml-auto shrink-0 text-[10px] font-bold text-slate-400">
-                          {cat.label}
-                        </span>
-                      </div>
-                      <p className="pl-5 text-[11px] leading-relaxed text-slate-600 whitespace-pre-line line-clamp-3">
-                        {chk.memo}
-                      </p>
                     </div>
                   )
                 })}
