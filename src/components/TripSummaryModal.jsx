@@ -170,14 +170,15 @@ function exportPosterAsPng({
   // 2) 상단 3개 카드 높이 (숙소 정보 줄 수에 따라 유동적으로 확장)
   const lodgingFlatLines = []
   if (lodgingSummaries.length === 0) {
-    lodgingFlatLines.push('등록된 숙박 일정이 없습니다.')
+    lodgingFlatLines.push('등록된 숙소 정보가 없습니다.')
   } else {
     lodgingSummaries.slice(0, 3).forEach((l) => {
-      lodgingFlatLines.push(`🏨 [${l.day}일차${l.time ? ` ${l.time}` : ''}] ${l.title}`)
+      lodgingFlatLines.push(`🏨 [${l.periodTag}] ${l.title}`)
+      if (l.timeLine) lodgingFlatLines.push(`   · ${l.timeLine}`)
       l.memoLines.slice(0, 2).forEach((ml) => lodgingFlatLines.push(`   · ${ml}`))
     })
   }
-  const topCardH = Math.max(185, 68 + Math.min(lodgingFlatLines.length, 7) * 20 + 18)
+  const topCardH = Math.max(185, 68 + Math.min(lodgingFlatLines.length, 8) * 20 + 18)
 
   // 3) 일차별 타임라인 행/열 계산 (최대 5열)
   const dayCols = Math.min(Math.max(dayCount, 1), 5)
@@ -336,7 +337,7 @@ function exportPosterAsPng({
       bg: '#fff3f5',
       pill: '#f43f5e',
       border: '#fecdd3',
-      lines: lodgingFlatLines.slice(0, 7),
+      lines: lodgingFlatLines.slice(0, 8),
     },
   ]
 
@@ -552,6 +553,7 @@ export default function TripSummaryModal({
 
   const items = trip?.items || []
   const packingList = trip?.packingList || []
+  const lodgings = trip?.lodgings || []
   const tripCurrency = trip?.currency || 'KRW'
   const exchangeRate = Number(trip?.exchangeRate) || getCurrency(tripCurrency).rate || 1
   const tripTitle = trip?.title || '나의 여행'
@@ -570,22 +572,73 @@ export default function TripSummaryModal({
   }, [startDate, dayCount])
 
   // 일차별 정식 일정 데이터
+  // - rawItems: 지출 집계용 (모든 정식 일정 포함)
+  // - items: 요약본 타임라인 표시용 (숙소 정보는 일차마다 최대 1번만 표시!)
   const daysData = useMemo(() => {
     return Array.from({ length: dayCount }, (_, idx) => {
       const d = idx + 1
-      const dayItems = items
+      const rawItems = items
         .filter((i) => Number(i.day) === d && !i.isAlternative && !i.isSkipped)
         .sort((a, b) => timeToMin(a.time) - timeToMin(b.time))
+
+      let seenLodging = false
+      const timelineItems = []
+      rawItems.forEach((it) => {
+        const isLodging = it.category === 'lodging' || it.category === 'hotel'
+        if (isLodging) {
+          if (seenLodging) return // 같은 일차에 숙박 일정이 여러 번 있어도 1번만 표시
+          seenLodging = true
+        }
+        timelineItems.push(it)
+      })
+
+      // 해당 일차에 숙박 일정이 따로 없지만 별도 숙소 정보(trip.lodgings)에 해당 일차가 포함되면 일차마다 1번 자동 표시
+      if (!seenLodging && lodgings.length > 0) {
+        const matchedLodging = lodgings.find((l) => {
+          const inD = Number(l.checkInDay) || 1
+          const outD = Number(l.checkOutDay) || dayCount
+          return d >= inD && d <= outD
+        })
+        if (matchedLodging) {
+          const inD = Number(matchedLodging.checkInDay) || 1
+          const outD = Number(matchedLodging.checkOutDay) || dayCount
+          const isCheckIn = d === inD
+          const isCheckOut = d === outD && outD !== inD
+          const autoTime = isCheckIn
+            ? matchedLodging.checkInTime || '15:00'
+            : isCheckOut
+            ? matchedLodging.checkOutTime || '11:00'
+            : '숙박'
+          const autoTitle = isCheckIn
+            ? `🏨 ${matchedLodging.name} 체크인`
+            : isCheckOut
+            ? `🏨 ${matchedLodging.name} 체크아웃`
+            : `🏨 ${matchedLodging.name}`
+
+          timelineItems.push({
+            id: `auto-lodging-${d}-${matchedLodging.id}`,
+            day: d,
+            time: autoTime,
+            title: autoTitle,
+            category: 'lodging',
+            memo: matchedLodging.memo || '',
+            isAutoLodging: true,
+          })
+          timelineItems.sort((a, b) => timeToMin(a.time) - timeToMin(b.time))
+        }
+      }
+
       const dateInfo = getDayDateInfo(startDate, d)
       return {
         day: d,
         dateShort: dateInfo.short,
-        items: dayItems,
+        rawItems,
+        items: timelineItems,
       }
     })
-  }, [items, dayCount, startDate])
+  }, [items, lodgings, dayCount, startDate])
 
-  // 일차별 예상 지출 내역 집계 (예상 지출 전용)
+  // 일차별 예상 지출 내역 집계 (예상 지출 전용, rawItems 기준 누락 없이 계산)
   const { expenseDays, grandTotalKrw, perPersonKrw } = useMemo(() => {
     let totalKrwAll = 0
     const list = []
@@ -596,7 +649,7 @@ export default function TripSummaryModal({
       let krwDirect = 0
       let dayKrwTotal = 0
 
-      d.items.forEach((it) => {
+      d.rawItems.forEach((it) => {
         const amt = Number(it.expense) || 0
         if (amt <= 0) return
         const cur = it.currency || tripCurrency || 'KRW'
@@ -646,23 +699,44 @@ export default function TripSummaryModal({
     return sorted.slice(0, 6)
   }, [packingList])
 
-  // 숙소 정보 요약 (카테고리가 숙박(lodging)인 일정들의 숙소명 + 체크인/체크아웃 등 메모 요약)
+  // 숙소 정보 요약: 별도 등록된 숙소 정보(trip.lodgings) 우선, 없으면 숙박 카테고리 일정(중복 제외) 표시
   const lodgingSummaries = useMemo(() => {
-    return daysData.flatMap((d) =>
-      d.items
+    if (lodgings.length > 0) {
+      return lodgings.map((l) => {
+        const inD = Number(l.checkInDay) || 1
+        const outD = Number(l.checkOutDay) || inD
+        return {
+          id: l.id,
+          periodTag: inD === outD ? `${inD}일차` : `${inD}~${outD}일차`,
+          title: l.name,
+          timeLine: `체크인 ${l.checkInTime || '15:00'} · 체크아웃 ${l.checkOutTime || '11:00'}`,
+          address: l.address || l.roadAddress || '',
+          memoLines: summarizeMemoText(l.memo, 3),
+        }
+      })
+    }
+
+    const seenKeys = new Set()
+    const fallbackList = []
+    daysData.forEach((d) => {
+      d.rawItems
         .filter((it) => it.category === 'lodging' || it.category === 'hotel')
-        .map((it) => ({
-          id: it.id,
-          day: d.day,
-          dateShort: d.dateShort,
-          time: it.time || '',
-          title: it.title,
-          placeName: it.placeName && it.placeName !== it.title ? it.placeName : '',
-          address: it.roadAddress || it.address || '',
-          memoLines: summarizeMemoText(it.memo || it.note, 3),
-        }))
-    )
-  }, [daysData])
+        .forEach((it) => {
+          const dedupKey = (it.placeName || it.title || '').trim().toLowerCase()
+          if (seenKeys.has(dedupKey)) return
+          seenKeys.add(dedupKey)
+          fallbackList.push({
+            id: it.id,
+            periodTag: `${d.day}일차${it.time ? ` ${it.time}` : ''}`,
+            title: it.title,
+            timeLine: '',
+            address: it.roadAddress || it.address || '',
+            memoLines: summarizeMemoText(it.memo || it.note, 3),
+          })
+        })
+    })
+    return fallbackList
+  }, [lodgings, daysData])
 
   if (!open || !trip) return null
 
@@ -889,10 +963,13 @@ export default function TripSummaryModal({
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="shrink-0 rounded-md bg-rose-100 px-1.5 py-0.5 text-[10px] font-black text-rose-700">
-                          {l.day}일차{l.time ? ` ${l.time}` : ''}
+                          {l.periodTag}
                         </span>
                         <span className="truncate font-extrabold text-slate-900">{l.title}</span>
                       </div>
+                      {l.timeLine && (
+                        <p className="pl-1 text-[11px] font-bold text-rose-700/90">{l.timeLine}</p>
+                      )}
                       {l.memoLines.length > 0 ? (
                         <ul className="space-y-0.5 pl-1 text-[11px] font-medium text-slate-600 leading-snug">
                           {l.memoLines.map((line, idx) => (

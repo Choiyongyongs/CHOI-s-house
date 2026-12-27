@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { X, MapPin, Plus, StickyNote, Clock, Search, Loader2, CheckCircle2, AlertCircle, Phone, Link2, Coins, WalletCards, Check } from 'lucide-react'
+import { X, MapPin, Plus, StickyNote, Clock, Search, Loader2, CheckCircle2, AlertCircle, Phone, Link2, Coins, WalletCards, Check, BedDouble } from 'lucide-react'
 import { CATEGORIES, CATEGORY_KEYS, getCurrency } from '../data'
 import { searchKakaoKeyword } from '../services/kakaoService'
 import { searchOverseasPlaces } from '../services/googleService'
@@ -25,6 +25,8 @@ export default function AddScheduleModal({
   tripType = 'domestic',
   tripCurrency = 'KRW',
   items = [],
+  lodgings = [],
+  onOpenLodgingManage,
 }) {
   // 해당 일차의 가장 마지막 본 일정 시간 + 30분 자동 계산 (일정이 없으면 10:00)
   const getNextScheduleTime = (targetDay) => {
@@ -427,7 +429,30 @@ export default function AddScheduleModal({
                     type="button"
                     key={k}
                     id={`add-cat-${k}`}
-                    onClick={() => setF({ ...f, category: k })}
+                    onClick={() => {
+                      if (k === 'lodging' && lodgings.length > 0 && !initialData) {
+                        const curDay = Number(f.day) || 1
+                        const matched =
+                          lodgings.find(
+                            (l) => curDay >= (Number(l.checkInDay) || 1) && curDay <= (Number(l.checkOutDay) || dayCount)
+                          ) || lodgings[0]
+                        setF((prev) => ({
+                          ...prev,
+                          category: k,
+                          title: prev.title.trim() ? prev.title : matched.name,
+                          placeName: prev.placeName.trim() ? prev.placeName : matched.placeName || matched.name,
+                          address: prev.address.trim() ? prev.address : matched.address || '',
+                          roadAddress: prev.roadAddress.trim() ? prev.roadAddress : matched.roadAddress || matched.address || '',
+                          addressName: prev.addressName.trim() ? prev.addressName : matched.addressName || matched.address || '',
+                          phone: prev.phone.trim() ? prev.phone : matched.phone || '',
+                          lat: matched.lat ? String(matched.lat) : prev.lat,
+                          lng: matched.lng ? String(matched.lng) : prev.lng,
+                          showOnMap: matched.lat && matched.lng ? true : prev.showOnMap,
+                        }))
+                      } else {
+                        setF({ ...f, category: k })
+                      }
+                    }}
                     className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-semibold ring-1 transition active:scale-95 ${
                       on
                         ? `${c.bar} text-white shadow-md ring-transparent`
@@ -439,6 +464,161 @@ export default function AddScheduleModal({
                 )
               })}
             </div>
+
+            {/* 숙박 카테고리 선택 시: 미리 등록된 숙소 정보 자동 표시 및 원클릭 적용 */}
+            {f.category === 'lodging' && (
+              <div className="mt-2.5 rounded-2xl bg-violet-50/75 p-3 ring-1 ring-violet-200/90 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-extrabold text-violet-900">
+                    <BedDouble className="h-4 w-4 text-violet-600" />
+                    <span>미리 등록된 숙소 정보 ({lodgings.length})</span>
+                  </span>
+                  {onOpenLodgingManage && (
+                    <button
+                      type="button"
+                      onClick={onOpenLodgingManage}
+                      className="text-[11px] font-extrabold text-violet-600 hover:text-violet-800 underline underline-offset-2"
+                    >
+                      숙소 관리
+                    </button>
+                  )}
+                </div>
+
+                {lodgings.length === 0 ? (
+                  <div className="rounded-xl bg-white/80 px-3 py-2.5 text-center space-y-1.5 ring-1 ring-violet-100">
+                    <p className="text-[11px] font-medium text-slate-500">
+                      등록된 숙소가 없습니다. 숙소 정보를 따로 등록해두면 위치·시간이 자동으로 입력됩니다.
+                    </p>
+                    {onOpenLodgingManage && (
+                      <button
+                        type="button"
+                        onClick={onOpenLodgingManage}
+                        className="inline-flex items-center gap-1 rounded-lg bg-violet-600 hover:bg-violet-700 px-3 py-1 text-[11px] font-extrabold text-white transition active:scale-95"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>숙소 정보 등록하기</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {lodgings.map((l) => {
+                      const curDay = Number(f.day) || 1
+                      const isDayMatch =
+                        curDay >= (Number(l.checkInDay) || 1) && curDay <= (Number(l.checkOutDay) || dayCount)
+                      const applyLodging = (presetType = 'base') => {
+                        const nextTitle =
+                          presetType === 'checkin'
+                            ? `${l.name} 체크인`
+                            : presetType === 'checkout'
+                            ? `${l.name} 체크아웃`
+                            : presetType === 'return'
+                            ? `${l.name} 복귀`
+                            : l.name
+                        const nextTime =
+                          presetType === 'checkin'
+                            ? l.checkInTime || f.time
+                            : presetType === 'checkout'
+                            ? l.checkOutTime || f.time
+                            : f.time
+                        const infoMemo = [
+                          l.checkInTime || l.checkOutTime
+                            ? `체크인 ${l.checkInTime || '15:00'} / 체크아웃 ${l.checkOutTime || '11:00'}`
+                            : '',
+                          l.memo || '',
+                        ]
+                          .filter(Boolean)
+                          .join('\n')
+
+                        setF((prev) => ({
+                          ...prev,
+                          title: nextTitle,
+                          time: nextTime,
+                          placeName: l.placeName || l.name,
+                          address: l.address || '',
+                          roadAddress: l.roadAddress || l.address || '',
+                          addressName: l.addressName || l.address || '',
+                          phone: l.phone || '',
+                          lat: l.lat ? String(l.lat) : prev.lat,
+                          lng: l.lng ? String(l.lng) : prev.lng,
+                          showOnMap: Boolean(l.lat && l.lng) || prev.showOnMap,
+                          memo: prev.memo.trim() ? prev.memo : infoMemo,
+                        }))
+                      }
+
+                      return (
+                        <div
+                          key={l.id}
+                          className={`rounded-xl bg-white p-2.5 ring-1 space-y-1.5 transition ${
+                            isDayMatch ? 'ring-violet-400 shadow-2xs' : 'ring-violet-100'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => applyLodging('base')}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <div className="flex flex-wrap items-center gap-1">
+                                {isDayMatch && (
+                                  <span className="rounded-md bg-violet-600 px-1.5 py-0.5 text-[9px] font-black text-white">
+                                    {curDay}일차 숙소
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-bold text-violet-600">
+                                  {l.checkInDay}일차~{l.checkOutDay}일차
+                                </span>
+                                <span className="text-[10px] font-semibold text-slate-400">
+                                  (IN {l.checkInTime || '15:00'} / OUT {l.checkOutTime || '11:00'})
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-xs font-black text-slate-900 truncate">{l.name}</p>
+                              {l.address && (
+                                <p className="text-[10px] text-slate-500 truncate flex items-center gap-0.5 mt-0.5">
+                                  <MapPin className="h-2.5 w-2.5 shrink-0 text-violet-500" />
+                                  <span className="truncate">{l.address}</span>
+                                </p>
+                              )}
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => applyLodging('base')}
+                              className="rounded-lg bg-violet-50 hover:bg-violet-100 px-2 py-1 text-[10px] font-extrabold text-violet-700 transition"
+                            >
+                              위치·정보 불러오기
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => applyLodging('checkin')}
+                              className="rounded-lg bg-slate-100 hover:bg-violet-100 px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-violet-800 transition"
+                            >
+                              체크인 ({l.checkInTime || '15:00'})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => applyLodging('checkout')}
+                              className="rounded-lg bg-slate-100 hover:bg-violet-100 px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-violet-800 transition"
+                            >
+                              체크아웃 ({l.checkOutTime || '11:00'})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => applyLodging('return')}
+                              className="rounded-lg bg-slate-100 hover:bg-violet-100 px-2 py-1 text-[10px] font-bold text-slate-700 hover:text-violet-800 transition"
+                            >
+                              숙소 복귀
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 돈 단위 선택 버튼 (해외여행 또는 기본 통화가 KRW가 아닐 때: 기본설정 외화 vs 원화 선택) */}

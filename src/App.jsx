@@ -25,6 +25,7 @@ import {
   ChevronDown,
   ChevronUp,
   Receipt,
+  BedDouble,
 } from 'lucide-react'
 import { INITIAL_TRIPS, uid, won, formatMoney, getDayColor, calculateStayInfo } from './data'
 import Collapsible from './components/Collapsible'
@@ -34,6 +35,7 @@ import TransitConnector from './components/TransitConnector'
 import AddScheduleModal from './components/AddScheduleModal'
 import ScheduleDetailModal from './components/ScheduleDetailModal'
 import TripSummaryModal from './components/TripSummaryModal'
+import LodgingManageModal from './components/LodgingManageModal'
 import BudgetView from './components/BudgetView'
 import FinalSettlementView from './components/FinalSettlementView'
 import PackingListView from './components/PackingListView'
@@ -195,6 +197,7 @@ export default function App() {
   const [isMobileModalListOpen, setIsMobileModalListOpen] = useState(true) // 모바일 지도 모달 내 일정목록 접기/펼치기 상태
   const [detailView, setDetailView] = useState(null) // 일정 상세 보기 모달 ({ item, stayInfo })
   const [summaryModalOpen, setSummaryModalOpen] = useState(false) // 여행 한 장 요약본 모달
+  const [lodgingModalOpen, setLodgingModalOpen] = useState(false) // 숙소 정보 별도 관리 모달
   const mapRef = useRef(null)
   const isSupabaseHydratedRef = useRef(false)
   const lastAutoDayTripIdRef = useRef(null)
@@ -302,6 +305,7 @@ export default function App() {
   const tripTitle = currentTrip?.title || '여행 플랜'
   const startDate = currentTrip?.startDate || '2026-10-25'
   const packingList = currentTrip?.packingList || []
+  const lodgings = currentTrip?.lodgings || []
 
   const tripPeriod = useMemo(
     () => getTripPeriod(startDate, dayCount),
@@ -923,6 +927,10 @@ export default function App() {
     updateCurrentTrip({ packingList: newPackingList })
   }
 
+  const handleUpdateLodgings = (newLodgings) => {
+    updateCurrentTrip({ lodgings: newLodgings })
+  }
+
   // 타임라인 내 두 장소의 위치를 1:1로 맞바꾸기 (시간 고정 유지)
   const swapTimelineItems = (fromId, toIndex, targetDay = day) => {
     const fromItem = items.find((x) => x.id === fromId)
@@ -1314,16 +1322,29 @@ export default function App() {
                 })}
               </div>
 
-              <button
-                type="button"
-                id="btn-trip-summary"
-                onClick={() => setSummaryModalOpen(true)}
-                className="shrink-0 inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-600 hover:to-amber-600 px-3.5 py-2 text-xs sm:text-sm font-black text-white shadow-sm shadow-rose-500/20 transition active:scale-95"
-                title="전체 여행 일정을 한 장 요약본으로 보기"
-              >
-                <Sparkles className="h-4 w-4 shrink-0" />
-                <span>요약하기</span>
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  id="btn-lodging-manage"
+                  onClick={() => setLodgingModalOpen(true)}
+                  className="shrink-0 inline-flex items-center gap-1.5 rounded-2xl bg-violet-600 hover:bg-violet-700 px-3 py-2 text-xs sm:text-sm font-black text-white shadow-sm shadow-violet-500/20 transition active:scale-95"
+                  title="숙소 위치·체크인/체크아웃 정보 따로 등록 및 관리"
+                >
+                  <BedDouble className="h-4 w-4 shrink-0" />
+                  <span>숙소{lodgings.length > 0 ? ` (${lodgings.length})` : ''}</span>
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-trip-summary"
+                  onClick={() => setSummaryModalOpen(true)}
+                  className="shrink-0 inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-600 hover:to-amber-600 px-3.5 py-2 text-xs sm:text-sm font-black text-white shadow-sm shadow-rose-500/20 transition active:scale-95"
+                  title="전체 여행 일정을 한 장 요약본으로 보기"
+                >
+                  <Sparkles className="h-4 w-4 shrink-0" />
+                  <span>요약하기</span>
+                </button>
+              </div>
             </div>
 
             <div
@@ -1728,6 +1749,8 @@ export default function App() {
         tripType={currentTrip?.tripType || 'domestic'}
         tripCurrency={currentTrip?.currency || 'KRW'}
         items={items}
+        lodgings={lodgings}
+        onOpenLodgingManage={() => setLodgingModalOpen(true)}
       />
 
       {/* 여행 정보 수정 모달 */}
@@ -1917,6 +1940,18 @@ export default function App() {
         dayCount={dayCount}
         startDate={startDate}
         headcount={headcount}
+      />
+
+      {/* 숙소 정보 별도 등록/관리 모달 */}
+      <LodgingManageModal
+        open={lodgingModalOpen}
+        onClose={() => setLodgingModalOpen(false)}
+        lodgings={lodgings}
+        onSaveLodgings={handleUpdateLodgings}
+        dayCount={dayCount}
+        dayLabel={dayLabel}
+        tripType={currentTrip?.tripType || 'domestic'}
+        readOnly={isReadOnly}
       />
     </div>
   )
