@@ -33,13 +33,13 @@ import ScheduleCard, { CategoryBadge } from './components/ScheduleCard'
 import TransitConnector from './components/TransitConnector'
 import AddScheduleModal from './components/AddScheduleModal'
 import ScheduleDetailModal from './components/ScheduleDetailModal'
+import TripSummaryModal from './components/TripSummaryModal'
 import BudgetView from './components/BudgetView'
 import FinalSettlementView from './components/FinalSettlementView'
 import PackingListView from './components/PackingListView'
 import TripListView, { getTripStatus } from './components/TripListView'
 import EditTripModal from './components/EditTripModal'
 import MainHomeView from './components/MainHomeView'
-import SecretaryDashboard from './components/SecretaryDashboard'
 import { SecurityLockScreen, SecuritySettingsModal } from './components/SecurityModals'
 import {
   fetchTripsFromSupabase,
@@ -109,15 +109,6 @@ const getDefaultDayForTrip = (trip) => {
 const getInitialHomeSection = (hasTripParam) => {
   if (typeof window === 'undefined') return 'home'
   const hash = window.location.hash.replace(/^#/, '')
-  const path = window.location.pathname
-  if (
-    hash === '/secretary' ||
-    hash === 'secretary' ||
-    path.endsWith('/secretary') ||
-    path.endsWith('/secretary/')
-  ) {
-    return 'secretary'
-  }
   if (hash === '/trips' || hash === 'trips' || hasTripParam) {
     return 'trips'
   }
@@ -128,7 +119,7 @@ export default function App() {
   // 초기 URL 공유 파라미터 (?trip=ID&k=보안키) 파싱
   const initialUrlParams = useMemo(() => getShareParamsFromUrl(), [])
 
-  // 최상단 섹션 라우팅: 'home'(Choi's life) | 'trips'(여행 플래너) | 'secretary'(일상 비서)
+  // 최상단 섹션 라우팅: 'home'(최가네 허브) | 'trips'(여행 플래너)
   const [homeSection, setHomeSection] = useState(() =>
     getInitialHomeSection(Boolean(initialUrlParams.tripId))
   )
@@ -170,22 +161,6 @@ export default function App() {
       url.searchParams.delete('trip')
       url.searchParams.delete('k')
       url.hash = '#/trips'
-      if (url.pathname.endsWith('/secretary') || url.pathname.endsWith('/secretary/')) {
-        url.pathname = url.pathname.replace(/\/secretary\/?$/, '/')
-      }
-      window.history.pushState({}, '', url.toString())
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
-  }, [])
-
-  const openSecretaryView = useCallback(() => {
-    setCurrentTripId(null)
-    setHomeSection('secretary')
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href)
-      url.searchParams.delete('trip')
-      url.searchParams.delete('k')
-      url.hash = '#/secretary'
       window.history.pushState({}, '', url.toString())
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
@@ -219,6 +194,7 @@ export default function App() {
   const [isMobileMapModalOpen, setIsMobileMapModalOpen] = useState(false) // 모바일 지도 크게보기 모달
   const [isMobileModalListOpen, setIsMobileModalListOpen] = useState(true) // 모바일 지도 모달 내 일정목록 접기/펼치기 상태
   const [detailView, setDetailView] = useState(null) // 일정 상세 보기 모달 ({ item, stayInfo })
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false) // 여행 한 장 요약본 모달
   const mapRef = useRef(null)
   const isSupabaseHydratedRef = useRef(false)
   const lastAutoDayTripIdRef = useRef(null)
@@ -1050,20 +1026,12 @@ export default function App() {
   }
 
   // ========================================================
-  // 화면 0: 일상 비서 종합 대시보드 (/secretary, #/secretary) — 관리자 전용
-  // ========================================================
-  if (homeSection === 'secretary' && isOwner && !currentTripId) {
-    return <SecretaryDashboard onBackToTrips={openMainHome} />
-  }
-
-  // ========================================================
-  // 화면 0-1: 최상단 메인페이지 (Choi's life — 일상 / 여행 선택) — 관리자 전용
+  // 화면 0: 최상단 메인페이지 (최가네 허브) — 관리자 전용
   // ========================================================
   if (homeSection === 'home' && isOwner && !currentTripId) {
     return (
       <MainHomeView
         tripCount={trips.length}
-        onOpenSecretary={openSecretaryView}
         onOpenTrips={openTripsView}
         onLockNow={() => {
           clearOwnerAuth()
@@ -1317,8 +1285,8 @@ export default function App() {
         {/* ---------------------------------------------------- */}
         {activeTab === 'schedule_map' && (
           <>
-            {/* Day 선택 탭 바 (PC에서는 상단 헤더 바로 아래에 함께 고정, PC에서는 우측 정렬) */}
-            <div className="mb-2.5 flex items-center gap-2 lg:sticky lg:top-[106px] lg:z-30 bg-slate-50/95 backdrop-blur-sm py-1 justify-start lg:justify-end">
+            {/* Day 선택 탭 바 + 한 장 요약하기 버튼 */}
+            <div className="mb-2.5 flex items-center justify-between gap-2 lg:sticky lg:top-[106px] lg:z-30 bg-slate-50/95 backdrop-blur-sm py-1">
               <div className="no-scrollbar flex gap-2 overflow-x-auto py-1" role="tablist">
                 {Array.from({ length: dayCount }, (_, i) => i + 1).map((d) => {
                   const on = d === day
@@ -1344,8 +1312,18 @@ export default function App() {
                     </button>
                   )
                 })}
-
               </div>
+
+              <button
+                type="button"
+                id="btn-trip-summary"
+                onClick={() => setSummaryModalOpen(true)}
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-600 hover:to-amber-600 px-3.5 py-2 text-xs sm:text-sm font-black text-white shadow-sm shadow-rose-500/20 transition active:scale-95"
+                title="전체 여행 일정을 한 장 요약본으로 보기"
+              >
+                <Sparkles className="h-4 w-4 shrink-0" />
+                <span>요약하기</span>
+              </button>
             </div>
 
             <div
@@ -1929,6 +1907,16 @@ export default function App() {
         readOnly={isReadOnly}
         onClose={() => setDetailView(null)}
         onEdit={handleOpenEdit}
+      />
+
+      {/* 여행 한 장 요약본 모달 (인포그래픽 포스터 · 이미지/PDF 저장) */}
+      <TripSummaryModal
+        open={summaryModalOpen}
+        onClose={() => setSummaryModalOpen(false)}
+        trip={currentTrip}
+        dayCount={dayCount}
+        startDate={startDate}
+        headcount={headcount}
       />
     </div>
   )
