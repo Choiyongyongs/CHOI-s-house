@@ -52,7 +52,7 @@ export default function MainHomeView({
               </div>
 
               <h2 className="mt-6 text-2xl font-black text-slate-900 group-hover:text-emerald-600 transition-colors">
-                여행
+                TRIP NOTE
               </h2>
               <p className="mt-2 text-sm text-slate-500 leading-relaxed">
                 국내·해외 여행 일정 타임라인, 실시간 코스 지도, 준비물 체크리스트, 가계부 및 1/N 정산까지 한 번에 관리합니다.
@@ -72,7 +72,7 @@ export default function MainHomeView({
             </div>
 
             <div className="mt-7 pt-4 border-t border-slate-100 flex items-center justify-between text-sm font-extrabold text-emerald-600">
-              <span>여행 플래너 열기</span>
+              <span>TRIP NOTE 열기</span>
               <ChevronRight className="h-5 w-5 transition-transform group-hover:translate-x-1" />
             </div>
           </button>
