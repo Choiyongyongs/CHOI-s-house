@@ -167,7 +167,7 @@ function exportPosterAsPng({
   // 1) 헤더 높이
   const headerH = 165
 
-  // 2) 상단 3개 카드 높이 (숙소 정보 줄 수에 따라 유동적으로 확장)
+  // 2) 상단 3개 카드 높이 (필수 준비물 2열 줄 수 & 숙소 정보 줄 수에 따라 유동적으로 확장)
   const lodgingFlatLines = []
   if (lodgingSummaries.length === 0) {
     lodgingFlatLines.push('등록된 숙소 정보가 없습니다.')
@@ -178,7 +178,9 @@ function exportPosterAsPng({
       l.memoLines.slice(0, 2).forEach((ml) => lodgingFlatLines.push(`   · ${ml}`))
     })
   }
-  const topCardH = Math.max(185, 68 + Math.min(lodgingFlatLines.length, 8) * 20 + 18)
+  const packingRowCount = Math.max(1, Math.ceil(packingHighlights.length / 2))
+  const maxTopLines = Math.max(5, Math.min(packingRowCount, 10), Math.min(lodgingFlatLines.length, 8))
+  const topCardH = Math.max(185, 68 + maxTopLines * 20 + 18)
 
   // 3) 일차별 타임라인 행/열 계산 (최대 5열)
   const dayCols = Math.min(Math.max(dayCount, 1), 5)
@@ -327,10 +329,11 @@ function exportPosterAsPng({
       bg: '#f0f7ff',
       pill: '#3b82f6',
       border: '#bfdbfe',
+      twoCol: true,
       lines:
         packingHighlights.length > 0
-          ? packingHighlights.slice(0, 6).map((p) => `${p.checked ? '☑' : '☐'} ${p.name}`)
-          : ['체크리스트에 준비물을 등록해 보세요.'],
+          ? packingHighlights.slice(0, 20).map((p) => `${p.checked ? '☑' : '☐'} ${p.label}`)
+          : ["체크리스트 '필수' 항목을 등록해 보세요."],
     },
     {
       title: '🏨 숙소 정보',
@@ -361,10 +364,20 @@ function exportPosterAsPng({
     ctx.textAlign = 'left'
     ctx.font = `600 13px ${FONT}`
     ctx.fillStyle = '#334155'
-    box.lines.forEach((ln, idx) => {
-      const clipped = wrapTextLines(ctx, ln, topColW - 32, 1)[0] || ''
-      ctx.fillText(clipped, bx + 16, curY + 64 + idx * 20)
-    })
+    if (box.twoCol && box.lines.length > 1) {
+      const halfW = (topColW - 36) / 2
+      box.lines.forEach((ln, idx) => {
+        const col = idx % 2
+        const row = Math.floor(idx / 2)
+        const clipped = wrapTextLines(ctx, ln, halfW - 4, 1)[0] || ''
+        ctx.fillText(clipped, bx + 16 + col * (halfW + 8), curY + 64 + row * 20)
+      })
+    } else {
+      box.lines.forEach((ln, idx) => {
+        const clipped = wrapTextLines(ctx, ln, topColW - 32, 1)[0] || ''
+        ctx.fillText(clipped, bx + 16, curY + 64 + idx * 20)
+      })
+    }
   })
 
   curY += topCardH + 24
@@ -688,15 +701,14 @@ export default function TripSummaryModal({
     }
   }, [daysData, tripCurrency, exchangeRate, headcount])
 
-  // 필수 준비물 요약 (필수 카테고리 우선 + 미체크 우선)
+  // 필수 준비물 요약 (체크리스트의 '필수' 카테고리 항목만 표시)
   const packingHighlights = useMemo(() => {
-    const sorted = [...packingList].sort((a, b) => {
-      const aEss = a.category === '필수' ? 0 : 1
-      const bEss = b.category === '필수' ? 0 : 1
-      if (aEss !== bEss) return aEss - bEss
-      return Number(Boolean(a.checked)) - Number(Boolean(b.checked))
-    })
-    return sorted.slice(0, 6)
+    return packingList
+      .filter((item) => item?.category === '필수' && String(item?.text || item?.name || '').trim())
+      .map((item) => ({
+        ...item,
+        label: String(item.text || item.name || '').trim(),
+      }))
   }, [packingList])
 
   // 숙소 정보 요약: 별도 등록된 숙소 정보(trip.lodgings) 우선, 없으면 숙박 카테고리 일정(중복 제외) 표시
@@ -936,14 +948,14 @@ export default function TripSummaryModal({
                         <Square className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                       )}
                       <span className={`truncate ${p.checked ? 'line-through text-slate-400' : ''}`}>
-                        {p.name}
+                        {p.label}
                       </span>
                     </li>
                   ))}
                 </ul>
               ) : (
                 <p className="text-xs text-slate-400 text-center py-3">
-                  체크리스트에 준비물을 등록해 보세요.
+                  체크리스트의 &lsquo;필수&rsquo; 카테고리에 준비물을 등록해 보세요.
                 </p>
               )}
             </div>
